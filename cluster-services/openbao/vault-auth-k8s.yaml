@@ -1,0 +1,41 @@
+# Vault Kubernetes 인증 역할 정의
+# kubectl apply 로 Vault에 직접 적용하는 것이 아닌, init-vault.sh에서 vault write로 처리
+# 이 파일은 역할 설계 문서 역할
+#
+# 실제 적용 명령어 (init-vault.sh 내부에서 실행):
+#
+# vault write auth/kubernetes/role/external-secrets \
+#   bound_service_account_names=external-secrets \
+#   bound_service_account_namespaces=external-secrets \
+#   policies=external-secrets \
+#   ttl=1h
+#
+# vault write auth/kubernetes/role/app-dev \
+#   bound_service_account_names=default \
+#   bound_service_account_namespaces=dev-apps \
+#   policies=app-dev \
+#   ttl=1h
+#
+# vault write auth/kubernetes/role/app-staging \
+#   bound_service_account_names=default \
+#   bound_service_account_namespaces=staging-apps \
+#   policies=app-staging \
+#   ttl=1h
+#
+# vault write auth/kubernetes/role/app-prod \
+#   bound_service_account_names=default \
+#   bound_service_account_namespaces=prod-apps \
+#   policies=app-prod \
+#   ttl=1h
+---
+# ESO ServiceAccount (external-secrets 네임스페이스)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: external-secrets
+  namespace: external-secrets
+  labels:
+    managed-by: scp-gitops
+  annotations:
+    # Vault K8s auth role 연동
+    vault.hashicorp.com/role: "external-secrets"

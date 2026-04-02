@@ -1,0 +1,54 @@
+# SCP SKE 사전 정의 StorageClass 기본값 변경 패치
+#
+# SCP SKE가 클러스터 생성 시 자동으로 제공하는 StorageClass 목록:
+#
+# | 이름                          | Provisioner  | ReclaimPolicy | VolumeExpansion | 마운트 옵션             | 용도                          |
+# |-------------------------------|--------------|---------------|-----------------|-------------------------|-------------------------------|
+# | nfs-subdir-external-sc (기본) | NFS subdir   | Delete        | 미지원          | nfsvers=3, noresvport   | 일반 워크로드 (기본값)        |
+# | nfs-subdir-external-sc-retain | NFS subdir   | Retain        | 미지원          | nfsvers=3, noresvport   | 데이터 보존이 필요한 워크로드 |
+# | bs-sc                         | Block Storage| Delete        | 지원            | -                       | 고성능 Block Storage          |
+# | bs-sc-retain                  | Block Storage| Retain        | 지원            | -                       | DB 등 상태 유지 워크로드      |
+#
+# 이 파일은 기본 StorageClass를 bs-sc(Block Storage)로 변경하는 패치입니다.
+# NFS는 VolumeExpansion 미지원이므로, 볼륨 확장이 필요한 워크로드에는 bs-sc를 사용하세요.
+#
+# 기본값 변경 방법:
+#   1) nfs-subdir-external-sc의 is-default-class 어노테이션을 "false"로 변경
+#   2) bs-sc의 is-default-class 어노테이션을 "true"로 설정
+#
+# 주의: 아래 패치는 선택 사항입니다. 기본값(NFS)을 그대로 사용하려면 이 파일을
+#       kustomization.yaml의 resources에서 제거하세요.
+---
+# nfs-subdir-external-sc 기본값 해제
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: nfs-subdir-external-sc
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "false"
+  labels:
+    managed-by: scp-gitops
+provisioner: cluster.local/nfs-subdir-external-provisioner
+parameters:
+  onDelete: delete
+  pathPattern: "${.PVC.namespace}/${.PVC.name}"
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+allowVolumeExpansion: false
+mountOptions:
+  - nfsvers=3
+  - noresvport
+---
+# bs-sc를 기본 StorageClass로 지정 (Block Storage, VolumeExpansion 지원)
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: bs-sc
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+  labels:
+    managed-by: scp-gitops
+provisioner: blockstorage.csi.samsungcloud.com
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true

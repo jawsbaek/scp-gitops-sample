@@ -1,0 +1,5 @@
+# [참고] iTop은 MariaDB를 사용합니다.
+# CloudNativePG(CNPG)는 PostgreSQL 전용이므로 itop-db는 StatefulSet으로 배포합니다.
+# 실제 배포 매니페스트: statefulset.yaml
+#
+# MariaDB 10.11 StatefulSet + Headless Service → statefulset.yaml 참조

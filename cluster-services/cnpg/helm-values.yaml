@@ -1,0 +1,65 @@
+# CloudNativePG Operator 공통 Helm Values
+# 모든 환경(dev/staging/prod) 기본값
+# 환경별 오버라이드: helm-values-dev.yaml 참고
+
+image:
+  repository: registry.example.com/cnpg/cloudnative-pg
+  tag: "1.28.1"
+  pullPolicy: IfNotPresent
+
+# Operator 레플리카 수 (prod는 오버라이드로 3)
+replicaCount: 2
+
+# Operator Pod 보안 컨텍스트 (SCP 보안 정책 필수)
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# 리소스 제한
+resources:
+  requests:
+    memory: 256Mi
+    cpu: 100m
+  limits:
+    memory: 512Mi
+    cpu: 500m
+
+# 모니터링 활성화 (Prometheus ServiceMonitor)
+monitoring:
+  enabled: true
+  podMonitorEnabled: true
+
+# Pod 레이블 (필수 태그)
+podLabels:
+  team: platform
+  managed-by: gitops
+
+# 필수 레이블
+commonLabels:
+  environment: dev
+  team: platform
+  managed-by: gitops
+
+# SCP 노드 선택
+nodeSelector:
+  scp.skcc.com/region: kr-west1
+
+# 노드 풀 톨러레이션 (platform 노드 풀 배포)
+tolerations:
+  - key: "scp.skcc.com/nodepool"
+    operator: "Equal"
+    value: "platform"
+    effect: "NoSchedule"

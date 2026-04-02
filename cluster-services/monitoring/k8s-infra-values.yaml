@@ -1,0 +1,198 @@
+# SigNoz k8s-infra Helm Values
+# SCP 환경 Kubernetes 인프라 모니터링 설정
+# k8s-infra 차트 v0.13.2 기준
+#
+# 역할 분담:
+#   k8s-infra DaemonSet  → 노드 로그(/var/log/pods) + 호스트 메트릭 + kubelet 메트릭
+#   k8s-infra Deployment → 클러스터 메트릭(kube-state-metrics 대체) + K8s 이벤트
+#   otel-collector       → 애플리케이션 OTLP 인제스천 (traces/metrics/logs from apps)
+#   logging/otel-log-collector → 기존 DaemonSet과 역할 중복 (k8s-infra로 통합 권장)
+
+# ============================================================
+# 글로벌 설정
+# ============================================================
+global:
+  # SCP 배포 환경 식별자
+  deploymentEnvironment: management
+
+  # 이미지 레지스트리 (SCP 내부 Harbor 필수)
+  imageRegistry: registry.example.com
+
+  # SigNoz OTLP 엔드포인트 (SigNoz 빌트인 otel-collector 서비스)
+  # signoz-values.yaml의 otelCollector.name 참조
+  clusterName: ske-management
+
+# ============================================================
+# OTLP 내보내기 엔드포인트 설정
+# ============================================================
+otelCollectorEndpoint: signoz-otel-collector.monitoring.svc.cluster.local:4317
+otelInsecure: true  # Istio mTLS가 전송 계층 암호화 처리
+
+# ============================================================
+# 수집 기능 프리셋 (Presets)
+# ============================================================
+presets:
+  # 컨테이너 로그 수집 (filelog receiver via DaemonSet)
+  # /var/log/pods/*/*/*.log 수집 → SigNoz 로그 뷰에 표시
+  logsCollection:
+    enabled: true
+    includeFilePath: true
+    # 시스템 네임스페이스 로그 포함 여부
+    includeSystemLogs: false
+
+  # 호스트 메트릭 수집 (DaemonSet: CPU/메모리/디스크/네트워크)
+  hostMetrics:
+    enabled: true
+
+  # Kubelet 메트릭 수집 (DaemonSet: 파드/컨테이너 리소스)
+  kubeletMetrics:
+    enabled: true
+
+  # Kubernetes 어트리뷰트 보강 (파드/네임스페이스 메타데이터)
+  kubernetesAttributes:
+    enabled: true
+
+  # Kubernetes 이벤트 수집 (Deployment: kubectl get events 대체)
+  kubernetesEvents:
+    enabled: true
+
+  # 클러스터 메트릭 수집 (Deployment: kube-state-metrics 대체)
+  clusterMetrics:
+    enabled: true
+
+# ============================================================
+# DaemonSet 설정 (노드 레벨 수집)
+# ============================================================
+daemonset:
+  enabled: true
+
+  image:
+    repository: registry.example.com/signoz/signoz-otelcol
+    tag: "v0.129.13"
+    pullPolicy: IfNotPresent
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    fsGroup: 65534
+
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+
+  # SCP 메타데이터 추가
+  extraEnvs:
+    - name: CLUSTER_NAME
+      value: "ske-management"
+    - name: REGION
+      value: "kr-west1"
+    - name: ENVIRONMENT
+      value: "management"
+
+  # 마스터/컨트롤 플레인 노드 포함 배포
+  tolerations:
+    - key: node-role.kubernetes.io/master
+      effect: NoSchedule
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+
+  # readOnlyRootFilesystem을 위한 emptyDir
+  extraVolumes:
+    - name: tmpdir
+      emptyDir: {}
+  extraVolumeMounts:
+    - name: tmpdir
+      mountPath: /tmp
+
+# ============================================================
+# Deployment 설정 (클러스터 레벨 수집)
+# ============================================================
+deployment:
+  enabled: true
+  replicaCount: 1  # 클러스터 메트릭 수집은 단일 인스턴스
+
+  image:
+    repository: registry.example.com/signoz/signoz-otelcol
+    tag: "v0.129.13"
+    pullPolicy: IfNotPresent
+
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    fsGroup: 65534
+
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+
+  extraEnvs:
+    - name: CLUSTER_NAME
+      value: "ske-management"
+    - name: REGION
+      value: "kr-west1"
+    - name: ENVIRONMENT
+      value: "management"
+
+# ============================================================
+# ServiceAccount & RBAC
+# ============================================================
+serviceAccount:
+  create: true
+  name: k8s-infra
+
+clusterRole:
+  create: true
+  rules:
+    - apiGroups: [""]
+      resources:
+        - nodes
+        - nodes/proxy
+        - nodes/stats
+        - pods
+        - namespaces
+        - endpoints
+        - services
+        - events
+        - resourcequotas
+        - persistentvolumes
+        - persistentvolumeclaims
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["apps"]
+      resources:
+        - deployments
+        - replicasets
+        - statefulsets
+        - daemonsets
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["batch"]
+      resources: ["jobs", "cronjobs"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["autoscaling"]
+      resources: ["horizontalpodautoscalers"]
+      verbs: ["get", "list", "watch"]
+    - nonResourceURLs: ["/metrics", "/metrics/cadvisor"]
+      verbs: ["get"]

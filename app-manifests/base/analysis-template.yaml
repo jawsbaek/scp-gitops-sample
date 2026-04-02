@@ -1,0 +1,37 @@
+# Argo Rollouts AnalysisTemplate — 성공률 기반 자동 분석
+# Canary 배포 시 자동으로 실행되어 이상 시 롤백
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: success-rate
+  labels:
+    managed-by: scp-gitops
+spec:
+  args:
+    - name: service-name
+    - name: namespace
+  metrics:
+    - name: success-rate
+      # 5분마다 성공률 측정
+      interval: 5m
+      # 95% 이상 성공률 유지 필요
+      successCondition: result[0] >= 0.95
+      failureLimit: 3
+      provider:
+        prometheus:
+          # TODO: Prometheus 서비스 주소 확인
+          address: http://prometheus-operated.monitoring.svc.cluster.local:9090
+          query: |
+            sum(rate(
+              http_requests_total{
+                service="{{args.service-name}}",
+                namespace="{{args.namespace}}",
+                status!~"5.."
+              }[5m]
+            )) /
+            sum(rate(
+              http_requests_total{
+                service="{{args.service-name}}",
+                namespace="{{args.namespace}}"
+              }[5m]
+            ))

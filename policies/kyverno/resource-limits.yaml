@@ -1,0 +1,267 @@
+# Kyverno 정책: 리소스 제한 강제
+# 모든 컨테이너에 CPU/메모리 requests/limits 설정 강제
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-resource-limits
+  annotations:
+    policies.kyverno.io/title: "컨테이너 리소스 제한 강제"
+    policies.kyverno.io/category: "리소스 관리"
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: "Pod, Deployment, StatefulSet"
+    policies.kyverno.io/description: >-
+      모든 컨테이너에 CPU 및 메모리 requests와 limits가 설정되어야 합니다.
+      리소스 제한이 없는 컨테이너는 노드 리소스를 독점하여
+      다른 워크로드에 영향을 줄 수 있습니다 (노이지 네이버 문제).
+    scp.skcc.com/policy-version: "v1.0.0"
+    scp.skcc.com/policy-owner: "platform-team"
+spec:
+  validationFailureAction: enforce
+  background: true
+
+  rules:
+    # ============================================================
+    # 규칙 1: CPU/메모리 requests 필수
+    # ============================================================
+    - name: require-resource-requests
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+      validate:
+        message: >-
+          [SCP-RES-001] 리소스 requests 누락. 모든 컨테이너에
+          resources.requests.cpu 및 resources.requests.memory가 필요합니다.
+          예: requests: { cpu: "100m", memory: "128Mi" }
+        foreach:
+          - list: "request.object.spec.containers"
+            pattern:
+              resources:
+                requests:
+                  cpu: "?*"
+                  memory: "?*"
+
+    # ============================================================
+    # 규칙 2: CPU/메모리 limits 필수 (운영/스테이징)
+    # ============================================================
+    - name: require-resource-limits-prod-staging
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaceSelector:
+                matchExpressions:
+                  - key: environment
+                    operator: In
+                    values:
+                      - production
+                      - prod
+                      - staging
+      validate:
+        message: >-
+          [SCP-RES-002] 운영/스테이징 환경 리소스 limits 누락.
+          resources.limits.cpu 및 resources.limits.memory가 필요합니다.
+          예: limits: { cpu: "500m", memory: "512Mi" }
+        foreach:
+          - list: "request.object.spec.containers"
+            pattern:
+              resources:
+                limits:
+                  cpu: "?*"
+                  memory: "?*"
+
+    # ============================================================
+    # 규칙 3: CPU 최소 requests 검증
+    # ============================================================
+    - name: validate-cpu-request-minimum
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+      validate:
+        message: >-
+          [SCP-RES-003] CPU requests 최솟값 미달.
+          최소 10m(밀리코어) 이상의 CPU를 요청해야 합니다.
+        foreach:
+          - list: "request.object.spec.containers"
+            deny:
+              conditions:
+                any:
+                  - key: "{{ element.resources.requests.cpu | to_number(@) }}"
+                    operator: LessThan
+                    value: 10
+
+    # ============================================================
+    # 규칙 4: 메모리 최소 requests 검증
+    # ============================================================
+    - name: validate-memory-request-minimum
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+      validate:
+        message: >-
+          [SCP-RES-004] 메모리 requests 최솟값 미달.
+          최소 32Mi 이상의 메모리를 요청해야 합니다.
+        foreach:
+          - list: "request.object.spec.containers"
+            deny:
+              conditions:
+                any:
+                  - key: "{{ divide(to_number(replace_all(element.resources.requests.memory, 'Mi', '')), 1) }}"
+                    operator: LessThan
+                    value: 32
+
+    # ============================================================
+    # 규칙 5: LimitRange 자동 생성 (신규 네임스페이스)
+    # ============================================================
+
+---
+# LimitRange: 기본 리소스 제한 설정
+# 리소스 limits 미설정 시 자동 적용되는 기본값
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: add-default-resource-limits
+  annotations:
+    policies.kyverno.io/title: "기본 LimitRange 자동 생성"
+    policies.kyverno.io/category: "리소스 관리"
+    policies.kyverno.io/severity: low
+    scp.skcc.com/policy-version: "v1.0.0"
+spec:
+  # 감사 모드 (차단하지 않음 - 자동 생성)
+  validationFailureAction: audit
+  background: false
+
+  rules:
+    # 신규 네임스페이스에 LimitRange 자동 생성
+    - name: generate-limitrange
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      exclude:
+        any:
+          - resources:
+              names:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+                - argocd
+                - istio-system
+                - cert-manager
+      generate:
+        synchronize: true
+        apiVersion: v1
+        kind: LimitRange
+        name: scp-default-limits
+        namespace: "{{request.object.metadata.name}}"
+        data:
+          metadata:
+            labels:
+              scp.skcc.com/managed-by: kyverno
+              team: platform
+          spec:
+            limits:
+              # 컨테이너 기본 리소스 제한
+              - type: Container
+                default:
+                  cpu: "500m"
+                  memory: "512Mi"
+                defaultRequest:
+                  cpu: "100m"
+                  memory: "128Mi"
+                max:
+                  cpu: "8"
+                  memory: "16Gi"
+                min:
+                  cpu: "10m"
+                  memory: "32Mi"
+              # 파드 전체 리소스 제한
+              - type: Pod
+                max:
+                  cpu: "16"
+                  memory: "32Gi"
+              # PVC 스토리지 제한
+              - type: PersistentVolumeClaim
+                max:
+                  storage: "500Gi"
+                min:
+                  storage: "1Gi"
+
+---
+# ResourceQuota: 네임스페이스별 전체 리소스 쿼터
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: generate-resource-quota
+  annotations:
+    policies.kyverno.io/title: "기본 ResourceQuota 자동 생성"
+    policies.kyverno.io/category: "리소스 관리"
+    policies.kyverno.io/severity: low
+    scp.skcc.com/policy-version: "v1.0.0"
+spec:
+  validationFailureAction: audit
+  background: false
+
+  rules:
+    - name: generate-resourcequota
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+              selector:
+                matchLabels:
+                  environment: dev
+      generate:
+        synchronize: true
+        apiVersion: v1
+        kind: ResourceQuota
+        name: scp-dev-quota
+        namespace: "{{request.object.metadata.name}}"
+        data:
+          metadata:
+            labels:
+              scp.skcc.com/managed-by: kyverno
+          spec:
+            hard:
+              # 개발 환경 쿼터 (보수적)
+              requests.cpu: "20"
+              requests.memory: "40Gi"
+              limits.cpu: "40"
+              limits.memory: "80Gi"
+              # 오브젝트 수 제한
+              pods: "50"
+              services: "20"
+              persistentvolumeclaims: "20"
+              secrets: "50"
+              configmaps: "50"
+              # LoadBalancer 제한
+              services.loadbalancers: "0"
+              services.nodeports: "0"

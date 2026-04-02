@@ -1,0 +1,20 @@
+# 로깅 네임스페이스 관리
+# 로그 수집은 k8s-infra (monitoring 네임스페이스)로 통합됨
+#
+# 변경 이력:
+#   EFK (Elasticsearch + Fluentd + Kibana) → OTEL DaemonSet → k8s-infra 통합
+#
+# k8s-infra logsCollection preset이 /var/log/pods 수집 담당
+# → cluster-services/monitoring/k8s-infra-values.yaml 참조
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: logging
+
+resources:
+  - namespace.yaml
+
+commonLabels:
+  team: platform
+  managed-by: gitops
+  scp.skcc.com/managed-by: gitops

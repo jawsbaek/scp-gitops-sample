@@ -1,0 +1,118 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# 기반 설정 상속
+resources:
+  - ../../base
+  - pdb.yaml          # PodDisruptionBudget (prod 전용)
+  - networkpolicy.yaml # NetworkPolicy (prod 전용)
+
+# 네임스페이스
+namespace: prod
+
+# 공통 레이블 추가
+commonLabels:
+  environment: prod
+
+# 공통 어노테이션
+commonAnnotations:
+  environment: prod
+  deployment-tier: production
+  sla-tier: critical
+
+# 이미지 태그 재정의 (prod용 안정 이미지 - SHA 다이제스트 권장)
+images:
+  - name: registry.example.com/sample/app
+    newTag: "1.0.0"
+    # 프로덕션은 immutable 태그 또는 다이제스트 사용 권장:
+    # digest: sha256:abc123...
+
+# ConfigMap 재정의
+configMapGenerator:
+  - name: sample-app-config
+    behavior: merge
+    literals:
+      - APP_ENV=prod
+      - LOG_LEVEL=warn
+      - SERVER_PORT=8080
+
+# 패치: 프로덕션 환경 설정
+patches:
+  # 레플리카 수: prod는 3개 이상
+  - target:
+      kind: Deployment
+      name: sample-app
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+
+  # 리소스 제한 증가 (prod는 충분한 리소스)
+  - target:
+      kind: Deployment
+      name: sample-app
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: "200m"
+            memory: "256Mi"
+          limits:
+            cpu: "1000m"
+            memory: "1Gi"
+
+  # HPA 최소/최대 레플리카 (prod - 고가용성)
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: sample-app
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 3
+      - op: replace
+        path: /spec/maxReplicas
+        value: 20
+
+  # 프로덕션 배포 전략 강화 (롤링 업데이트 더 보수적으로)
+  - target:
+      kind: Deployment
+      name: sample-app
+    patch: |-
+      - op: replace
+        path: /spec/strategy
+        value:
+          type: RollingUpdate
+          rollingUpdate:
+            maxSurge: 1
+            maxUnavailable: 0
+
+  # 프로덕션 종료 대기 시간 증가
+  - target:
+      kind: Deployment
+      name: sample-app
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/terminationGracePeriodSeconds
+        value: 60
+
+  # 토폴로지 분산 강제 (prod는 다중 노드 분산 필수)
+  - target:
+      kind: Deployment
+      name: sample-app
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: DoNotSchedule
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: sample-app
+          - maxSkew: 1
+            topologyKey: topology.kubernetes.io/zone
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: sample-app

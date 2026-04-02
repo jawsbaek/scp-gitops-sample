@@ -1,0 +1,53 @@
+# App-of-Apps 패턴 루트 Application
+# 이 Application이 모든 다른 ApplicationSet을 관리하는 최상위 진입점
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: app-of-apps
+  namespace: argocd
+  labels:
+    team: platform
+    environment: management
+    app: app-of-apps
+  annotations:
+    scp.skcc.com/description: "SCP GitOps App-of-Apps 루트 진입점"
+    argocd.argoproj.io/sync-wave: "-10"  # 가장 먼저 동기화
+  # 삭제 시 하위 앱도 함께 삭제 (cascade delete)
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: infra
+
+  source:
+    # SCP GitOps 메인 저장소
+    repoURL: https://git.example.com/platform/scp-gitops-gemini.git
+    targetRevision: HEAD
+    # gitops-control-plane/apps/ 디렉토리의 모든 ApplicationSet을 관리
+    path: gitops-control-plane/apps
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+
+  syncPolicy:
+    automated:
+      prune: false     # 자동 삭제 비활성화 (안전을 위해)
+      selfHeal: true   # 드리프트 자동 수정
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=false
+      - PrunePropagationPolicy=foreground
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+
+  # 상태 무시 규칙
+  ignoreDifferences:
+    - group: argoproj.io
+      kind: ApplicationSet
+      jsonPointers:
+        - /status

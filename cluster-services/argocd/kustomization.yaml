@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# ArgoCD ConfigMap/RBAC은 gitops-control-plane/argocd/에서 관리
+# Helm values는 scripts/install-argocd.sh에서 직접 사용
+resources:
+  - initial-repositories.yaml
+  # OCI Helm 레지스트리 인증 Secret 템플릿
+  # 실제 값은 scripts/bootstrap-helm-charts.sh에서 주입됨
+  - oci-helm-registry-secret.yaml

@@ -1,0 +1,116 @@
+# Harbor proxy cache 프로젝트 생성 Job
+# registry.k8s.io 이미지를 registry.example.com/k8s-mirror 경로로 미러링합니다.
+# 사전 조건: HARBOR_ADMIN_PASSWORD 시크릿이 존재해야 합니다.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: harbor-create-k8s-mirror-project
+  namespace: registry-mirror
+  annotations:
+    # 한 번만 실행 — 재실행 시 Harbor API는 중복 생성을 무시합니다.
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded
+spec:
+  ttlSecondsAfterFinished: 600
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      containers:
+        - name: harbor-init
+          image: registry.example.com/base/curl:8.5.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          env:
+            - name: HARBOR_URL
+              value: "https://registry.example.com"
+            - name: HARBOR_PROJECT_NAME
+              value: "k8s-mirror"
+            - name: REGISTRY_K8S_IO_URL
+              value: "https://registry.k8s.io"
+            - name: HARBOR_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: harbor-admin-credentials
+                  key: password
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              HARBOR_USER="admin"
+
+              # 1. registry.k8s.io 대상 레지스트리 엔드포인트 등록
+              echo ">>> registry.k8s.io 레지스트리 엔드포인트 등록 중..."
+              REGISTRY_PAYLOAD=$(cat <<EOF
+              {
+                "name": "registry-k8s-io",
+                "type": "docker-registry",
+                "url": "${REGISTRY_K8S_IO_URL}",
+                "description": "registry.k8s.io 미러 소스",
+                "insecure": false
+              }
+              EOF
+              )
+              curl -sf -X POST \
+                -H "Content-Type: application/json" \
+                -u "${HARBOR_USER}:${HARBOR_ADMIN_PASSWORD}" \
+                "${HARBOR_URL}/api/v2.0/registries" \
+                -d "${REGISTRY_PAYLOAD}" \
+                -o /tmp/registry_resp.json || \
+              curl -sf \
+                -u "${HARBOR_USER}:${HARBOR_ADMIN_PASSWORD}" \
+                "${HARBOR_URL}/api/v2.0/registries?name=registry-k8s-io" \
+                -o /tmp/registry_resp.json
+
+              REGISTRY_ID=$(cat /tmp/registry_resp.json | grep -o '"id":[0-9]*' | head -1 | grep -o '[0-9]*')
+              echo ">>> 레지스트리 ID: ${REGISTRY_ID}"
+
+              # 2. proxy cache 프로젝트 생성 (k8s-mirror)
+              echo ">>> proxy cache 프로젝트 생성 중..."
+              PROJECT_PAYLOAD=$(cat <<EOF
+              {
+                "project_name": "${HARBOR_PROJECT_NAME}",
+                "public": false,
+                "registry_id": ${REGISTRY_ID},
+                "metadata": {
+                  "public": "false",
+                  "enable_content_trust": "false",
+                  "prevent_vul": "false",
+                  "auto_scan": "false"
+                }
+              }
+              EOF
+              )
+              HTTP_STATUS=$(curl -sf -o /tmp/project_resp.json -w "%{http_code}" \
+                -X POST \
+                -H "Content-Type: application/json" \
+                -u "${HARBOR_USER}:${HARBOR_ADMIN_PASSWORD}" \
+                "${HARBOR_URL}/api/v2.0/projects" \
+                -d "${PROJECT_PAYLOAD}")
+
+              if [ "${HTTP_STATUS}" = "201" ] || [ "${HTTP_STATUS}" = "409" ]; then
+                echo ">>> 프로젝트 준비 완료 (HTTP ${HTTP_STATUS})"
+              else
+                echo ">>> 프로젝트 생성 실패: HTTP ${HTTP_STATUS}"
+                cat /tmp/project_resp.json
+                exit 1
+              fi
+
+              echo ">>> Harbor proxy cache 설정 완료"
+              echo "    이미지 주소: registry.example.com/k8s-mirror/<image>"

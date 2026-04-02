@@ -1,0 +1,118 @@
+# 플랫폼 서비스 AppProject
+# 모니터링, 로깅, 서비스 메시, 시크릿 관리 등 플랫폼 공통 서비스
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+  labels:
+    team: platform
+    environment: management
+  annotations:
+    scp.skcc.com/description: "SCP 플랫폼 공통 서비스 관리 프로젝트"
+    scp.skcc.com/owner: "platform-team"
+spec:
+  description: "SCP 플랫폼 서비스 (모니터링, 로깅, 서비스 메시, 시크릿 관리)"
+
+  # 허용된 소스 저장소
+  sourceRepos:
+    - "https://git.example.com/platform/scp-gitops-gemini.git"
+    - "https://registry.example.com/chartrepo/platform"
+    # 외부 Helm 저장소 (내부 미러 사용 권장)
+    - "https://istio-release.storage.googleapis.com/charts"
+    - "https://charts.signoz.io"                              # SigNoz 통합 옵저버빌리티
+    - "https://open-telemetry.github.io/opentelemetry-helm-charts"  # OpenTelemetry Collector
+    - "https://helm.releases.hashicorp.com"
+    - "https://charts.external-secrets.io"
+    # 구 스택 제거: prometheus-community, grafana, elastic.co
+
+  # 배포 가능한 대상 클러스터 및 네임스페이스
+  destinations:
+    # 관리 클러스터
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
+    - server: https://kubernetes.default.svc
+      namespace: logging
+    - server: https://kubernetes.default.svc
+      namespace: istio-system
+    - server: https://kubernetes.default.svc
+      namespace: vault
+    - server: https://kubernetes.default.svc
+      namespace: external-secrets
+    # Dev 클러스터 플랫폼 서비스
+    - server: https://k8s-api.example.com:6443
+      namespace: monitoring
+    - server: https://k8s-api.example.com:6443
+      namespace: logging
+    - server: https://k8s-api.example.com:6443
+      namespace: istio-system
+    # Staging 클러스터 플랫폼 서비스
+    - server: https://k8s-api.example.com:6443
+      namespace: monitoring
+    - server: https://k8s-api.example.com:6443
+      namespace: logging
+    - server: https://k8s-api.example.com:6443
+      namespace: istio-system
+    # Prod 클러스터 플랫폼 서비스
+    - server: https://k8s-api.example.com:6443
+      namespace: monitoring
+    - server: https://k8s-api.example.com:6443
+      namespace: logging
+    - server: https://k8s-api.example.com:6443
+      namespace: istio-system
+
+  # 클러스터 전역 리소스 허용
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+    - group: install.istio.io
+      kind: IstioOperator
+
+  # 네임스페이스 레벨 리소스 허용
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"
+
+  # 역할 정의
+  roles:
+    - name: platform-admin
+      description: "플랫폼 서비스 관리자"
+      policies:
+        - p, proj:platform:platform-admin, applications, *, platform/*, allow
+      groups:
+        - scp-platform-team
+        - scp-platform-admin
+    - name: platform-readonly
+      description: "플랫폼 서비스 읽기 전용"
+      policies:
+        - p, proj:platform:platform-readonly, applications, get, platform/*, allow
+      groups:
+        - scp-dev-team
+        - scp-readonly
+
+  # 고아 리소스 경고
+  orphanedResources:
+    warn: true
+
+  # 자동 동기화 창 설정 (운영 환경 보호)
+  syncWindows:
+    - kind: deny
+      schedule: "0 20 * * *"
+      duration: 10h
+      applications:
+        - "*"
+      clusters:
+        - "https://k8s-api.example.com:6443"
+      namespaces:
+        - "*"
+      manualSync: true

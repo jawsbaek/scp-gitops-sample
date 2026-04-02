@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml
+  - service.yaml
+  - external-secret.yaml
+  - networkpolicy.yaml
+commonLabels:
+  app.kubernetes.io/name: umami
+  app.kubernetes.io/part-of: scp-gitops
+  team: platform
+  managed-by: gitops

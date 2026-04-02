@@ -1,0 +1,128 @@
+# ArgoCD Notifications ConfigMap
+# Slack 알림 5종 트리거 설정
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-notifications-cm
+  namespace: argocd
+  labels:
+    managed-by: scp-gitops
+data:
+  # Slack 서비스 설정
+  service.slack: |
+    token: $slack-token
+
+  # 트리거 1: sync 실패
+  trigger.on-sync-failed: |
+    - when: app.status.operationState.phase in ['Error', 'Failed']
+      send: [app-sync-failed]
+
+  # 트리거 2: 앱 상태 저하
+  trigger.on-health-degraded: |
+    - when: app.status.health.status == 'Degraded'
+      send: [app-health-degraded]
+
+  # 트리거 3: sync 성공 (staging/prod만)
+  trigger.on-sync-succeeded: |
+    - when: app.status.operationState.phase in ['Succeeded'] && app.metadata.labels.environment in ['staging', 'prod']
+      send: [app-sync-succeeded]
+
+  # 트리거 4: prod 배포 알림
+  trigger.on-sync-running-prod: |
+    - when: app.status.operationState.phase in ['Running'] && app.metadata.labels.environment == 'prod'
+      send: [app-sync-running-prod]
+
+  # 트리거 5: out-of-sync 상태 감지
+  trigger.on-out-of-sync: |
+    - when: app.status.sync.status == 'OutOfSync'
+      send: [app-out-of-sync]
+      oncePer: app.status.sync.revision
+
+  # 알림 템플릿
+  template.app-sync-failed: |
+    message: |
+      :x: *{{ .app.metadata.name }}* sync 실패
+      환경: {{ .app.metadata.labels.environment }}
+      오류: {{ .app.status.operationState.message }}
+      <{{ .context.argocdUrl }}/applications/{{ .app.metadata.name }}|ArgoCD에서 확인>
+    slack:
+      attachments: |
+        [{
+          "color": "#E53E3E",
+          "title": "Sync 실패: {{ .app.metadata.name }}",
+          "text": "{{ .app.status.operationState.message }}",
+          "footer": "ArgoCD Notifications"
+        }]
+
+  template.app-health-degraded: |
+    message: |
+      :warning: *{{ .app.metadata.name }}* 상태 저하
+      환경: {{ .app.metadata.labels.environment }}
+      상태: {{ .app.status.health.status }}
+      <{{ .context.argocdUrl }}/applications/{{ .app.metadata.name }}|ArgoCD에서 확인>
+    slack:
+      attachments: |
+        [{
+          "color": "#DD6B20",
+          "title": "상태 저하: {{ .app.metadata.name }}",
+          "text": "Health status: {{ .app.status.health.status }}",
+          "footer": "ArgoCD Notifications"
+        }]
+
+  template.app-sync-succeeded: |
+    message: |
+      :white_check_mark: *{{ .app.metadata.name }}* 배포 완료
+      환경: {{ .app.metadata.labels.environment }}
+      리비전: {{ .app.status.sync.revision }}
+      <{{ .context.argocdUrl }}/applications/{{ .app.metadata.name }}|ArgoCD에서 확인>
+    slack:
+      attachments: |
+        [{
+          "color": "#38A169",
+          "title": "배포 완료: {{ .app.metadata.name }}",
+          "text": "Revision: {{ .app.status.sync.revision }}",
+          "footer": "ArgoCD Notifications"
+        }]
+
+  template.app-sync-running-prod: |
+    message: |
+      :rocket: *[PROD]* *{{ .app.metadata.name }}* 배포 진행 중
+      승인이 필요할 수 있습니다.
+      <{{ .context.argocdUrl }}/applications/{{ .app.metadata.name }}|ArgoCD에서 확인>
+    slack:
+      attachments: |
+        [{
+          "color": "#3182CE",
+          "title": "[PROD] 배포 진행: {{ .app.metadata.name }}",
+          "text": "프로덕션 배포가 시작되었습니다. 진행 상황을 확인하세요.",
+          "footer": "ArgoCD Notifications"
+        }]
+
+  template.app-out-of-sync: |
+    message: |
+      :hourglass: *{{ .app.metadata.name }}* Out-of-Sync 상태
+      환경: {{ .app.metadata.labels.environment }}
+      Git과 클러스터 상태가 불일치합니다.
+      <{{ .context.argocdUrl }}/applications/{{ .app.metadata.name }}|ArgoCD에서 확인>
+    slack:
+      attachments: |
+        [{
+          "color": "#718096",
+          "title": "Out-of-Sync: {{ .app.metadata.name }}",
+          "text": "클러스터 상태가 Git과 불일치합니다.",
+          "footer": "ArgoCD Notifications"
+        }]
+
+  # 기본 구독 설정 (전체 앱에 on-sync-failed, on-health-degraded 적용)
+  subscriptions: |
+    - recipients:
+        - slack:platform-alerts
+      triggers:
+        - on-sync-failed
+        - on-health-degraded
+        - on-out-of-sync
+    - recipients:
+        - slack:platform-deploy
+      triggers:
+        - on-sync-succeeded
+        - on-sync-running-prod

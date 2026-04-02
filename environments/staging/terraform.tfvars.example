@@ -1,0 +1,99 @@
+# 스테이징 환경 변수값 설정
+# 프로덕션과 유사한 구성으로 최종 통합 테스트를 수행합니다.
+
+# =============================================
+# 공통 설정
+# =============================================
+region      = "KR-1"
+account_id  = "stg-project"
+environment = "staging"
+
+common_tags = {
+  Project     = "scp-gitops"
+  Environment = "staging"
+  Team        = "platform"
+  CostCenter  = "stg-infra"
+  ManagedBy   = "terraform"
+}
+
+# =============================================
+# VPC 설정 (스테이징: 멀티 AZ, 중간 규모)
+# =============================================
+vpc_name = "scp-gitops-stg-vpc"
+vpc_cidr = "10.20.0.0/16"
+
+public_subnets = [
+  {
+    name              = "stg-public-subnet-1"
+    cidr              = "10.20.1.0/24"
+    availability_zone = "KR-1a"
+  },
+  {
+    name              = "stg-public-subnet-2"
+    cidr              = "10.20.2.0/24"
+    availability_zone = "KR-1b"
+  }
+]
+
+private_subnets = [
+  {
+    name              = "stg-private-subnet-1"
+    cidr              = "10.20.10.0/24"
+    availability_zone = "KR-1a"
+  },
+  {
+    name              = "stg-private-subnet-2"
+    cidr              = "10.20.11.0/24"
+    availability_zone = "KR-1b"
+  }
+]
+
+# =============================================
+# SKE 클러스터 설정 (스테이징: 중간 규모)
+# =============================================
+cluster_name = "scp-gitops-stg-cluster"
+k8s_version  = "1.28"
+
+node_pools = [
+  {
+    name           = "default-pool"
+    node_count     = 3
+    node_spec      = "s1v8m32" # 8 vCPU, 32GB RAM
+    os_type        = "Ubuntu 22.04"
+    disk_size      = 100
+    disk_type      = "SSD"
+    auto_scale     = true
+    min_node_count = 2
+    max_node_count = 5
+    labels = {
+      "role" = "worker"
+      "env"  = "staging"
+    }
+  },
+  {
+    name       = "infra-pool"
+    node_count = 2
+    node_spec  = "s1v4m16" # 4 vCPU, 16GB RAM (모니터링/로깅용)
+    os_type    = "Ubuntu 22.04"
+    disk_size  = 100
+    disk_type  = "SSD"
+    auto_scale = false
+    labels = {
+      "role" = "infra"
+      "env"  = "staging"
+    }
+    taints = [
+      {
+        key    = "dedicated"
+        value  = "infra"
+        effect = "NoSchedule"
+      }
+    ]
+  }
+]
+
+# =============================================
+# 데이터베이스 설정 (스테이징: 중간 규모)
+# =============================================
+db_spec         = "db1v4m16" # 4 vCPU, 16GB RAM
+db_storage_size = 200

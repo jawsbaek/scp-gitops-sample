@@ -1,0 +1,299 @@
+name: Terraform 검증
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'environments/**'
+      - 'modules/**'
+
+# PR당 하나의 워크플로우만 실행
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write  # OIDC 인증 (SCP)
+
+env:
+  TFLINT_VERSION: "v0.55.0"
+  TOFU_VERSION: "1.11.5"
+
+jobs:
+  # ==========================================================================
+  # 1. 변경 파일 감지
+  # ==========================================================================
+  detect-changes:
+    name: 변경 파일 감지
+    runs-on: ubuntu-latest
+    outputs:
+      infra_changed: ${{ steps.compute.outputs.infra_changed }}
+      modules_changed: ${{ steps.filter.outputs.modules }}
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v6
+
+      - name: 변경 파일 경로 필터링
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            environments:
+              - 'environments/**'
+            modules:
+              - 'modules/**'
+
+      - name: 인프라 변경 여부 판단
+        id: compute
+        run: |
+          if [ "${{ steps.filter.outputs.environments }}" = "true" ] || \
+             [ "${{ steps.filter.outputs.modules }}" = "true" ]; then
+            echo "infra_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "infra_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # ==========================================================================
+  # 2. OpenTofu 포맷 검사
+  # ==========================================================================
+  fmt-check:
+    name: 포맷 검사 (tofu fmt)
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.infra_changed == 'true'
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v6
+
+      - name: OpenTofu 설치
+        uses: ./.github/actions/setup-tofu
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+
+      - name: OpenTofu 포맷 검사
+        id: fmt
+        run: tofu fmt -recursive -check -diff
+        continue-on-error: true
+
+      - name: 포맷 오류 시 PR 코멘트
+        if: steps.fmt.outcome == 'failure'
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const message = `## ❌ OpenTofu 포맷 오류
+
+            \`tofu fmt -recursive\` 검사에 실패했습니다.
+
+            다음 명령을 실행하여 수정하세요:
+            \`\`\`bash
+            make fmt
+            \`\`\`
+
+            또는:
+            \`\`\`bash
+            tofu fmt -recursive
+            \`\`\``;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: message
+            });
+
+      - name: 포맷 검사 실패 시 종료
+        if: steps.fmt.outcome == 'failure'
+        run: exit 1
+
+  # ==========================================================================
+  # 4. TFLint - 코드 품질 검사
+  # ==========================================================================
+  tflint:
+    name: TFLint 검사
+    runs-on: ubuntu-latest
+    needs: [fmt-check, detect-changes]
+    if: needs.detect-changes.outputs.infra_changed == 'true'
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v6
+
+      - name: TFLint 설치
+        uses: terraform-linters/setup-tflint@v6
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+
+      - name: TFLint 초기화
+        run: tflint --init
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: TFLint 실행 (environments)
+        run: |
+          echo ">>> TFLint: environments/"
+          tflint --chdir="environments/" --config="$(pwd)/.tflint.hcl" --format=compact \
+            --minimum-failure-severity=error
+
+      - name: TFLint 실행 (모듈)
+        if: needs.detect-changes.outputs.modules_changed == 'true'
+        run: |
+          EXIT_CODE=0
+          for dir in modules/*/; do
+            echo ">>> TFLint: $dir"
+            tflint --chdir="$dir" --config="$(pwd)/.tflint.hcl" --format=compact \
+              --minimum-failure-severity=error || EXIT_CODE=$?
+          done
+          exit $EXIT_CODE
+
+  # ==========================================================================
+  # 5. 보안 스캔 (Checkov + tfsec)
+  # ==========================================================================
+  security-scan:
+    name: 보안 스캔
+    runs-on: ubuntu-latest
+    needs: [opentofu-validate, detect-changes]
+    if: needs.detect-changes.outputs.infra_changed == 'true'
+    timeout-minutes: 30
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v6
+
+      - name: Checkov 보안 스캔
+        id: checkov
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: .
+          framework: terraform
+          output_format: cli,sarif,junitxml
+          output_file_path: reports/
+          soft_fail: false
+          skip_check: >-
+            CKV_TF_1
+        continue-on-error: true
+
+      - name: tfsec 보안 스캔
+        id: tfsec
+        uses: aquasecurity/tfsec-action@v1.0.3
+        with:
+          working_directory: .
+          format: sarif,default
+          soft_fail: true
+        continue-on-error: true
+
+      - name: SARIF 결과 업로드 (GitHub Security)
+        uses: github/codeql-action/upload-sarif@v4
+        if: always() && hashFiles('reports/results.sarif') != ''
+        with:
+          sarif_file: reports/results.sarif
+
+      - name: 보안 스캔 결과 요약 PR 코멘트
+        uses: actions/github-script@v8
+        if: always()
+        with:
+          script: |
+            const checkov = '${{ steps.checkov.outcome }}';
+            const tfsec = '${{ steps.tfsec.outcome }}';
+
+            const message = `## 🔒 보안 스캔 결과
+
+            | 도구 | 결과 |
+            |------|------|
+            | Checkov | ${checkov === 'success' ? '✅ 통과' : '❌ 실패'} |
+            | tfsec | ${tfsec === 'success' ? '✅ 통과' : '⚠️ 경고'} |
+
+            상세 결과는 GitHub Security 탭에서 확인하세요.`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: message
+            });
+
+      - name: 보안 스캔 실패 시 종료
+        if: steps.checkov.outcome == 'failure'
+        run: exit 1
+
+  # ==========================================================================
+  # 6. OpenTofu 호환성 검증
+  # ==========================================================================
+  opentofu-validate:
+    name: OpenTofu 검증
+    runs-on: ubuntu-latest
+    needs: [fmt-check, detect-changes]
+    if: needs.detect-changes.outputs.infra_changed == 'true'
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v6
+
+      - name: OpenTofu 설치 및 SCP 자격 증명 설정
+        uses: ./.github/actions/setup-tofu
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          setup_credentials: "true"
+          scp_access_key: ${{ secrets.SCP_ACCESS_KEY_DEV }}
+          scp_secret_key: ${{ secrets.SCP_SECRET_KEY_DEV }}
+          scp_project_id: ${{ secrets.SCP_PROJECT_ID }}
+
+      - name: OpenTofu 초기화
+        id: tofu-init
+        run: |
+          cd environments
+          tofu init \
+            -backend=false \
+            -input=false
+
+      - name: OpenTofu 유효성 검사
+        id: tofu-validate
+        run: |
+          cd environments
+          tofu validate -no-color
+        continue-on-error: true
+
+      - name: OpenTofu 검증 결과 PR 코멘트
+        uses: actions/github-script@v8
+        if: always()
+        with:
+          script: |
+            const outcome = '${{ steps.tofu-validate.outcome }}';
+            const emoji = outcome === 'success' ? '✅' : '❌';
+
+            const message = `## ${emoji} OpenTofu 유효성 검사
+
+            **결과**: ${outcome === 'success' ? '성공' : '실패'}
+
+            ${{ steps.tofu-validate.outputs.stdout }}
+            ${{ steps.tofu-validate.outputs.stderr }}`;
+
+            const { data: comments } = await github.rest.issues.listComments({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+            });
+
+            const botComment = comments.find(comment =>
+              comment.user.type === 'Bot' &&
+              comment.body.includes('OpenTofu 유효성 검사')
+            );
+
+            if (botComment) {
+              await github.rest.issues.updateComment({
+                comment_id: botComment.id,
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                body: message
+              });
+            } else {
+              await github.rest.issues.createComment({
+                issue_number: context.issue.number,
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                body: message
+              });
+            }
+
+      - name: OpenTofu 검증 실패 시 종료
+        if: steps.tofu-validate.outcome == 'failure'
+        run: exit 1

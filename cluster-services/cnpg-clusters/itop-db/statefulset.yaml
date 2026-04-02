@@ -1,0 +1,154 @@
+# MariaDB StatefulSet: itop-db
+# iTop ITSM 서비스용 MariaDB 10.11 (CNPG는 PostgreSQL 전용이므로 StatefulSet 사용)
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: itop-db
+  namespace: itop
+  labels:
+    environment: dev
+    team: platform
+    managed-by: gitops
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: itop
+    app.kubernetes.io/name: mariadb
+spec:
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: 3306
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: mariadb
+    app.kubernetes.io/part-of: itop
+  clusterIP: None  # Headless Service (StatefulSet)
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: itop-db
+  namespace: itop
+  labels:
+    environment: dev
+    team: platform
+    managed-by: gitops
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: itop
+    app.kubernetes.io/name: mariadb
+spec:
+  serviceName: itop-db
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mariadb
+      app.kubernetes.io/part-of: itop
+  template:
+    metadata:
+      labels:
+        environment: dev
+        team: platform
+        managed-by: gitops
+        app.kubernetes.io/name: mariadb
+        app.kubernetes.io/part-of: itop
+        app.kubernetes.io/component: database
+    spec:
+      # SCP 보안 정책 필수
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+
+      containers:
+        - name: mariadb
+          # SCP 내부 Harbor 레지스트리 전용 (외부 레지스트리 금지)
+          image: registry.example.com/mariadb/mariadb:11.8
+          ports:
+            - name: mysql
+              containerPort: 3306
+              protocol: TCP
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: itop-db-secret
+                  key: root-password
+            - name: MYSQL_DATABASE
+              value: itop
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: itop-db-secret
+                  key: username
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: itop-db-secret
+                  key: password
+          resources:
+            requests:
+              memory: 256Mi
+              cpu: 100m
+            limits:
+              memory: 512Mi
+              cpu: "1"
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+            - name: tmp
+              mountPath: /tmp
+            - name: run
+              mountPath: /var/run/mysqld
+          livenessProbe:
+            exec:
+              command:
+                - /bin/bash
+                - -c
+                - "mysqladmin ping -u root -p${MYSQL_ROOT_PASSWORD}"
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command:
+                - /bin/bash
+                - -c
+                - "mysql -u ${MYSQL_USER} -p${MYSQL_PASSWORD} -e 'SELECT 1'"
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: run
+          emptyDir: {}
+      nodeSelector:
+        scp.skcc.com/region: kr-west1
+
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          environment: dev
+          team: platform
+          managed-by: gitops
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: scp-block-storage-retain
+        resources:
+          requests:
+            storage: 20Gi

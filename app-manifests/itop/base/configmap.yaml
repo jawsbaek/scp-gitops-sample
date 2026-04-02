@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: itop-config
+  namespace: itop
+  labels:
+    app.kubernetes.io/name: itop
+    team: platform
+    managed-by: gitops
+data:
+  db_host: "itop-db.itop.svc.cluster.local"
+  db_name: "itop"
+  db_port: "3306"
+  db_type: "mysql"

@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: itop
+
+# itop-db: MariaDB 11.8 StatefulSet (iTop ITSM용)
+resources:
+  - external-secret.yaml
+  - statefulset.yaml

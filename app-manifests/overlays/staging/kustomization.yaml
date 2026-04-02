@@ -1,0 +1,80 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# 기반 설정 상속
+resources:
+  - ../../base
+  - networkpolicy.yaml
+
+# 네임스페이스
+namespace: staging
+
+# 공통 레이블 추가
+commonLabels:
+  environment: staging
+
+# 공통 어노테이션
+commonAnnotations:
+  environment: staging
+  deployment-tier: pre-production
+
+# 이미지 태그 재정의 (staging용 RC 이미지)
+images:
+  - name: registry.example.com/sample/app
+    newTag: "1.0.0-rc.1"
+
+# ConfigMap 재정의
+configMapGenerator:
+  - name: sample-app-config
+    behavior: merge
+    literals:
+      - APP_ENV=staging
+      - LOG_LEVEL=info
+      - SERVER_PORT=8080
+
+# 패치: 스테이징 환경 설정
+patches:
+  # 레플리카 수: staging은 2개 (HA 테스트)
+  - target:
+      kind: Deployment
+      name: sample-app
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+
+  # 리소스 제한 (staging은 prod와 유사하게)
+  - target:
+      kind: Deployment
+      name: sample-app
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: "100m"
+            memory: "128Mi"
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+
+  # HPA 최소/최대 레플리카 (staging)
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: sample-app
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 2
+      - op: replace
+        path: /spec/maxReplicas
+        value: 6
+
+  # Staging 전용: Pod Disruption Budget 어노테이션 추가
+  - target:
+      kind: Deployment
+      name: sample-app
+    patch: |-
+      - op: add
+        path: /metadata/annotations/staging-verified
+        value: "false"

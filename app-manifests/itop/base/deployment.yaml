@@ -1,0 +1,132 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: itop
+  namespace: itop
+  labels:
+    app.kubernetes.io/name: itop
+    app.kubernetes.io/component: web
+    app.kubernetes.io/part-of: scp-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: itop
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: itop
+        team: platform
+        managed-by: gitops
+      annotations:
+        prometheus.io/scrape: "false"
+    spec:
+      serviceAccountName: itop
+      automountServiceAccountToken: false
+      # Pod 보안 컨텍스트 (CLAUDE.md 필수 요구사항)
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 33        # www-data
+        runAsGroup: 33
+        fsGroup: 33
+        seccompProfile:
+          type: RuntimeDefault
+      imagePullSecrets:
+        - name: scp-registry-secret
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: itop
+          image: registry.example.com/itop/itop:3.2.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 80
+              protocol: TCP
+          # 컨테이너 보안 컨텍스트 (Kyverno 정책 준수)
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 33
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: DB_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: itop-config
+                  key: db_host
+            - name: DB_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: itop-config
+                  key: db_name
+            - name: DB_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: itop-config
+                  key: db_port
+            - name: DB_TYPE
+              valueFrom:
+                configMapKeyRef:
+                  name: itop-config
+                  key: db_type
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: itop-db-secret
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: itop-db-secret
+                  key: password
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: var-cache
+              mountPath: /var/cache
+            - name: var-run
+              mountPath: /run
+            - name: var-log
+              mountPath: /var/log
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: var-cache
+          emptyDir: {}
+        - name: var-run
+          emptyDir: {}
+        - name: var-log
+          emptyDir: {}

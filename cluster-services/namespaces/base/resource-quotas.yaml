@@ -1,0 +1,86 @@
+# 환경별 ResourceQuota (시스템/워크로드 공용 기본값)
+---
+# argocd
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: argocd-quota
+  namespace: argocd
+  labels:
+    managed-by: scp-gitops
+spec:
+  hard:
+    requests.cpu: "4"
+    limits.cpu: "8"
+    requests.memory: 8Gi
+    limits.memory: 16Gi
+    persistentvolumeclaims: "10"
+    pods: "50"
+---
+# monitoring
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: monitoring-quota
+  namespace: monitoring
+  labels:
+    managed-by: scp-gitops
+spec:
+  hard:
+    requests.cpu: "8"
+    limits.cpu: "16"
+    requests.memory: 16Gi
+    limits.memory: 32Gi
+    persistentvolumeclaims: "20"
+    pods: "100"
+---
+# dev-apps
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: dev-apps-quota
+  namespace: dev-apps
+  labels:
+    managed-by: scp-gitops
+spec:
+  hard:
+    requests.cpu: "4"
+    limits.cpu: "8"
+    requests.memory: 8Gi
+    limits.memory: 16Gi
+    persistentvolumeclaims: "5"
+    pods: "30"
+---
+# staging-apps
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: staging-apps-quota
+  namespace: staging-apps
+  labels:
+    managed-by: scp-gitops
+spec:
+  hard:
+    requests.cpu: "8"
+    limits.cpu: "16"
+    requests.memory: 16Gi
+    limits.memory: 32Gi
+    persistentvolumeclaims: "10"
+    pods: "50"
+---
+# prod-apps
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: prod-apps-quota
+  namespace: prod-apps
+  labels:
+    managed-by: scp-gitops
+spec:
+  hard:
+    requests.cpu: "16"
+    limits.cpu: "32"
+    requests.memory: 32Gi
+    limits.memory: 64Gi
+    persistentvolumeclaims: "20"
+    pods: "100"

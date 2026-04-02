@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - cluster-roles.yaml
+  - service-accounts.yaml
+  - platform-admin-binding.yaml
+  - dev-team-binding.yaml
+  - staging-team-binding.yaml
+  - prod-team-binding.yaml

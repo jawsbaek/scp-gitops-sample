@@ -1,0 +1,58 @@
+name: OpenTofu 설정 및 SCP 자격 증명
+description: OpenTofu 설치 + SCP scpconf 자격 증명 파일 생성 (공통 복합 액션)
+
+inputs:
+  tofu_version:
+    description: "설치할 OpenTofu 버전 (예: 1.11.5)"
+    required: true
+    default: "1.11.5"
+  scp_access_key:
+    description: SCP 액세스 키 (자격 증명 설정 시 필요)
+    required: false
+    default: ""
+  scp_secret_key:
+    description: SCP 시크릿 키 (자격 증명 설정 시 필요)
+    required: false
+    default: ""
+  scp_project_id:
+    description: SCP 프로젝트 ID
+    required: false
+    default: ""
+  setup_credentials:
+    description: SCP 자격 증명 파일 생성 여부 (true/false)
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: OpenTofu 설치
+      uses: opentofu/setup-opentofu@v1
+      with:
+        tofu_version: ${{ inputs.tofu_version }}
+
+    - name: OpenTofu 레지스트리 설정 (Terraform registry 허용)
+      if: ${{ inputs.setup_credentials == 'true' }}
+      shell: bash
+      run: |
+        cat > ~/.tofurc << 'TOFURC'
+        provider_installation {
+          direct {
+            include = [
+              "registry.terraform.io/*/*",
+              "registry.opentofu.org/*/*"
+            ]
+          }
+        }
+        TOFURC
+
+    - name: SCP 자격 증명 설정
+      if: ${{ inputs.setup_credentials == 'true' && inputs.scp_access_key != '' }}
+      shell: bash
+      run: |
+        umask 077
+        printf '[default]\nauth_method = iam\naccess_key = %s\nsecret_key = %s\nproject_id = %s\nregion = KR-1\n' \
+          "${{ inputs.scp_access_key }}" \
+          "${{ inputs.scp_secret_key }}" \
+          "${{ inputs.scp_project_id }}" \
+          > ~/.scpconf

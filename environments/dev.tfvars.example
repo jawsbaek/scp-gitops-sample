@@ -1,0 +1,153 @@
+# =============================================
+# 개발 환경 설정값
+# =============================================
+# 비용 절감 모드: 단일 AZ, HA 비활성화
+
+environment = "dev"
+account_id  = "efc6f4e5c9a14c209c678f000527e7c4"
+
+# ----- VPC -----
+vpc_name = "scp-gitops-dev-vpc"
+vpc_cidr = "10.10.0.0/16"
+
+public_subnets = [
+  {
+    name              = "dev-public-subnet-1"
+    cidr              = "10.10.1.0/24"
+    availability_zone = "kr-west1a"
+  }
+]
+
+private_subnets = [
+  {
+    name              = "dev-k8s-subnet"
+    cidr              = "10.10.10.0/24"
+    availability_zone = "kr-west1a"
+  },
+  {
+    name              = "dev-db-subnet"
+    cidr              = "10.10.20.0/24"
+    availability_zone = "kr-west1a"
+  }
+]
+# 참고: SCP VPC당 GENERAL/LOCAL 서브넷 최대 3개 제한
+# dev 환경: public(1) + k8s(1) + db(1) = 3개로 쿼터 소진 → proxy subnet 제외
+
+# ----- 서브넷 역할 매핑 -----
+k8s_subnet_name       = "dev-k8s-subnet"
+db_subnet_name        = "dev-db-subnet"
+proxy_subnet_name     = "" # proxy subnet 없음 (쿼터 제한)
+k8s_node_subnet_names = [] # 개발: 단일 AZ
+
+# ----- 보안 그룹 CIDR -----
+k8s_cidr    = "10.10.10.0/24"
+db_cidr     = "10.10.20.0/24"
+public_cidr = "10.10.1.0/24"
+proxy_cidr  = "10.10.0.0/16" # proxy subnet 없음(옵션2) → VPC CIDR로 직접 접근 허용
+
+# ----- 환경별 플래그 (개발: 비용 절감) -----
+enable_ha          = false
+enable_nat_gateway = false
+squid_enabled      = true # Squid VM은 public subnet에 배치 (proxy subnet/LB 없음)
+
+# ----- SKE 클러스터 -----
+cluster_name         = "scp-gitops-dev-cluster"
+k8s_version          = "v1.32.8"
+default_keypair_name = "dev-bastion-keypair" # SKE 노드풀 기본 키페어 (이미 생성됨)
+
+# ----- VM 이미지 / 키페어 (SCP 콘솔에서 확인 필요) -----
+# bastion_keypair_name = ""  # 미설정 시 Terraform이 자동 생성: "${environment}-bastion-keypair"
+bastion_image_id = ""                                     # SCP 자동 할당 테스트 (이미지 상태 확인용)
+ubuntu_image_id  = "b8cd519a-c8ce-4a51-ac8d-aab9888339bc" # SCP 콘솔 > 이미지에서 Ubuntu 24.04 ID 확인 (Squid용)
+# squid_keypair_name   = ""  # 미설정 시 Terraform이 자동 생성: "${environment}-squid-keypair"
+
+node_pools = [
+  # ---- system-pool: ArgoCD, OpenBao, CNPG Operator, cert-manager, ESO ----
+  # 신규 서비스 반영: CNPG Operator + cert-manager + ESO 동시 실행으로 s1v8m16 업그레이드
+  # 리소스 요구사항: ~1,000m CPU / ~1.35Gi RAM (여유: 6.5vCPU / 14Gi)
+  # 참고: docs/cluster-load-design.md
+  {
+    name       = "system-pool"
+    node_count = 1
+    node_spec  = "s1v8m16"      # 8 vCore, 16GB (신규 서비스 수용)
+    os_type    = "ubuntu 22.04" # SKE v1.32.8 호환
+    disk_size  = 104            # SCP 최솟값 (GB)
+    disk_type  = "SSD"
+    auto_scale = false
+    labels = {
+      "workload-type" = "system"
+      "environment"   = "dev"
+    }
+    taints = [
+      {
+        key    = "node-role"
+        value  = "system"
+        effect = "NoSchedule"
+      }
+    ]
+  },
+  # ---- app-pool: CNPG PostgreSQL 클러스터 3개 + iTop + Umami + LangGraph Agent ----
+  # 신규 서비스 반영: CNPG(itop-db, umami-db, langraph-agent-db) + 앱 3개 동시 수용
+  # 리소스 요구사항: ~2,700m CPU / ~4.9Gi RAM (1노드 수용, 자동확장으로 headroom 확보)
+  # auto_scale 최대 4로 증가 (LangGraph Worker 증설 대비)
+  # 참고: docs/cluster-load-design.md
+  {
+    name           = "app-pool"
+    node_count     = 1
+    node_spec      = "s1v8m16" # 8 vCore, 16GB (신규 서비스 수용)
+    os_type        = "ubuntu 22.04"
+    disk_size      = 104
+    disk_type      = "SSD"
+    auto_scale     = true
+    min_node_count = 1
+    max_node_count = 4 # LangGraph 오토스케일 대비
+    labels = {
+      "workload-type" = "app"
+      "environment"   = "dev"
+    }
+    taints = []
+  },
+  # ---- signoz-pool: ClickHouse + SigNoz + OTel Collector ----
+  # 신규 서비스 반영: ClickHouse 메모리 요구량(2Gi) + SigNoz(1Gi) 수용
+  # 리소스 요구사항: ~1,100m CPU / ~3.3Gi RAM (여유: 6.5vCPU / 12Gi)
+  # 참고: docs/cluster-load-design.md
+  {
+    name       = "signoz-pool"
+    node_count = 1
+    node_spec  = "s1v8m16" # 8 vCore, 16GB (신규 서비스 수용)
+    os_type    = "ubuntu 22.04"
+    disk_size  = 104
+    disk_type  = "SSD"
+    auto_scale = false
+    labels = {
+      "workload-type" = "monitoring"
+      "environment"   = "dev"
+    }
+    taints = [
+      {
+        key    = "workload-type"
+        value  = "monitoring"
+        effect = "NoSchedule"
+      }
+    ]
+  }
+]
+
+# ----- VM 서버 타입 (SCP 실제 타입명: s1v{cpu}m{mem}) -----
+bastion_spec = "s1v4m8" # 테스트: 4 vCore, 8 GB (s1v2m4 대체 시도)
+squid_spec   = "s1v2m4" # 2 vCore, 4 GB (Squid Proxy)
+
+# ----- 데이터베이스 (SCP DBaaS → CNPG on K8s로 전환) -----
+# enable_epas / enable_redis: 기본값 false (environments/variables.tf) — 별도 설정 불필요
+
+# ----- 관리자 접근 CIDR (Bastion SSH) -----
+admin_cidr = []
+
+# ----- 외부 접근 허용 CIDR (웹 LB 80/443) -----
+user_access_cidr = []
+
+# ----- 방화벽 (개발: 비활성화) -----
+create_firewall            = true
+enable_deletion_protection = false
+
+

@@ -1,0 +1,13 @@
+# cert-manager 네임스페이스 (Phase 1에서 이미 생성됨, 참조용)
+# 실제 네임스페이스는 cluster-services/namespaces/base/system-namespaces.yaml에서 관리
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager
+  labels:
+    team: platform
+    environment: shared
+    managed-by: scp-gitops
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

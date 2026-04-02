@@ -1,0 +1,198 @@
+# SigNoz Helm Values
+# SCP 환경에 최적화된 통합 옵저버빌리티 플랫폼 설정
+# signoz 차트 v0.110.1 기준
+#
+# ⚠️  0.110.1 스키마 변경: queryService/frontend/alertmanager 블록 삭제됨
+#     모든 컴포넌트가 단일 'signoz' 블록으로 통합됨
+#     이미지: signoz/signoz:v0.110.1 (단일 통합 이미지)
+
+# ============================================================
+# 글로벌 설정
+# ============================================================
+global:
+  storageClass: scp-block-storage-retain
+  imageRegistry: registry.example.com
+
+# ============================================================
+# ClickHouse 설정 (SigNoz 백엔드 스토리지)
+# 공식 이미지: clickhouse/clickhouse-server:25.5.6
+# ============================================================
+clickhouse:
+  enabled: true
+  image:
+    registry: registry.example.com
+    repository: clickhouse/clickhouse-server
+    tag: "25.5.6"
+
+  # HA 구성 (3노드)
+  replicaCount: 3
+
+  persistence:
+    enabled: true
+    storageClass: scp-block-storage-retain
+    size: 500Gi
+    accessModes:
+      - ReadWriteOnce
+
+  resources:
+    requests:
+      cpu: "2"
+      memory: 8Gi
+    limits:
+      cpu: "4"
+      memory: 16Gi
+
+  podSecurityContext:
+    fsGroup: 65534
+    runAsUser: 65534
+    runAsNonRoot: true
+
+  containerSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: clickhouse
+
+# ============================================================
+# SigNoz 통합 앱 설정
+# (0.110.1에서 queryService + frontend + alertmanager 통합)
+# 공식 이미지: signoz/signoz:v0.110.1
+# ============================================================
+signoz:
+  replicaCount: 2
+
+  image:
+    registry: registry.example.com
+    repository: signoz/signoz
+    tag: "v0.110.1"
+
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+
+  containerSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+
+  # 스토리지 (alert rules 저장)
+  persistence:
+    enabled: true
+    storageClass: scp-block-storage-retain
+    size: 10Gi
+
+  # SCP 환경 설정
+  env:
+    # SCP 클러스터 메타데이터
+    - name: CLUSTER_NAME
+      value: "ske-management"
+    - name: REGION
+      value: "kr-west1"
+
+    # SCP IAM OIDC 연동 (Enterprise edition 필요)
+    # 0.110.1 신규 env var 접두사: SIGNOZ_ 사용
+    - name: SIGNOZ_AUTH_OIDC_ENABLED
+      value: "true"
+    - name: SIGNOZ_OIDC_ISSUER_URL
+      value: "https://service.example.internal/realms/scp"
+    - name: SIGNOZ_OIDC_CLIENT_ID
+      valueFrom:
+        secretKeyRef:
+          name: signoz-oidc-secret
+          key: client-id
+    - name: SIGNOZ_OIDC_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: signoz-oidc-secret
+          key: client-secret
+    - name: SIGNOZ_OIDC_AUTH_URL
+      value: "https://service.example.internal/realms/scp/protocol/openid-connect/auth"
+    - name: SIGNOZ_OIDC_TOKEN_URL
+      value: "https://service.example.internal/realms/scp/protocol/openid-connect/token"
+
+  service:
+    type: ClusterIP
+    port: 3301
+
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: signoz
+
+# ============================================================
+# SigNoz 빌트인 OTEL Collector (OTLP Gateway)
+# 공식 이미지: signoz/signoz-otel-collector:v0.129.13
+# ============================================================
+otelCollector:
+  enabled: true
+  name: otel-collector
+
+  image:
+    registry: registry.example.com
+    repository: signoz/signoz-otel-collector
+    tag: "v0.129.13"
+
+  replicaCount: 2
+
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "1"
+      memory: 2Gi
+
+  containerSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+
+  # OTLP 수신 포트
+  ports:
+    - name: otlp-grpc
+      containerPort: 4317
+      servicePort: 4317
+      protocol: TCP
+    - name: otlp-http
+      containerPort: 4318
+      servicePort: 4318
+      protocol: TCP
+
+# ============================================================
+# Schema Migrator (DB 스키마 초기화/마이그레이션)
+# ============================================================
+schemaMigrator:
+  image:
+    registry: registry.example.com
+    repository: signoz/signoz
+    tag: "v0.110.1"
+
+# ============================================================
+# Ingress 설정 비활성화 (Istio VirtualService로 관리)
+# gateway.yaml의 signoz-vs 참조
+# ============================================================
+ingress:
+  enabled: false

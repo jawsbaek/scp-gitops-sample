@@ -1,0 +1,32 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+commonLabels:
+  environment: dev
+patches:
+  # dev: 단일 레플리카
+  - target:
+      kind: Deployment
+      name: itop
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  # dev: 리소스 절감
+  - target:
+      kind: Deployment
+      name: itop
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 1Gi
+images:
+  - name: registry.example.com/itop/itop
+    newTag: "3.2.0"

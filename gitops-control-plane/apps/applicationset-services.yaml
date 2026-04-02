@@ -1,0 +1,108 @@
+# 클러스터 서비스 ApplicationSet
+# cluster-services/* 디렉토리를 스캔하여 플랫폼 서비스 Application 자동 생성
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: services-applicationset
+  namespace: argocd
+  labels:
+    team: platform
+    environment: management
+  annotations:
+    scp.skcc.com/description: "클러스터 공통 서비스 자동 배포 ApplicationSet"
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+
+  generators:
+    # Git Generator: cluster-services/* 하위 디렉토리 스캔
+    - git:
+        repoURL: https://git.example.com/platform/scp-gitops-gemini.git
+        revision: HEAD
+        directories:
+          - path: "cluster-services/*"
+          # exclude 패턴: base 디렉토리 제외
+          - path: "cluster-services/base"
+            exclude: true
+
+  template:
+    metadata:
+      # Application 이름: svc-{서비스명} 형식
+      name: "svc-{{.path.basename}}"
+      namespace: argocd
+      labels:
+        team: platform
+        component: "{{.path.basename}}"
+        category: cluster-service
+        app.kubernetes.io/managed-by: argocd-applicationset
+      annotations:
+        scp.skcc.com/component: "{{.path.basename}}"
+        scp.skcc.com/category: "cluster-service"
+        # 동기화 순서: 서비스별 부트스트랩 wave 설정
+        # namespaces/storage/coredns: -5, cert-manager: -3, vault/openbao/external-secrets: -2
+        # istio-system: -1, argocd/rbac: 0, monitoring/logging: 1
+        # network-policies: 2, kyverno policies: 5, application workloads: 10
+        argocd.argoproj.io/sync-wave: >-
+          {{- if or (eq .path.basename "namespaces") (eq .path.basename "storage") (eq .path.basename "coredns") -}}
+          -5
+          {{- else if eq .path.basename "cert-manager" -}}
+          -3
+          {{- else if or (eq .path.basename "vault") (eq .path.basename "openbao") (eq .path.basename "external-secrets") (eq .path.basename "secrets") -}}
+          -2
+          {{- else if or (eq .path.basename "istio-system") (eq .path.basename "service-mesh") -}}
+          -1
+          {{- else if or (eq .path.basename "argocd") (eq .path.basename "rbac") -}}
+          0
+          {{- else if or (eq .path.basename "monitoring") (eq .path.basename "logging") -}}
+          1
+          {{- else if eq .path.basename "network-policies" -}}
+          2
+          {{- else if or (eq .path.basename "kyverno") (eq .path.basename "kyverno-policies") -}}
+          5
+          {{- else -}}
+          10
+          {{- end -}}
+    spec:
+      project: platform
+      source:
+        repoURL: https://git.example.com/platform/scp-gitops-gemini.git
+        targetRevision: HEAD
+        path: "{{.path.path}}"
+        kustomize:
+          version: v4.4.0
+
+      destination:
+        # 관리 클러스터에 플랫폼 서비스 배포
+        server: https://kubernetes.default.svc
+        namespace: "{{.path.basename}}"
+
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+          allowEmpty: false
+        syncOptions:
+          - CreateNamespace=true
+          - PrunePropagationPolicy=foreground
+          - ServerSideApply=true
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 5
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 10m
+
+      # Helm 차트의 동적 값 무시
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jsonPointers:
+            - /spec/replicas  # HPA가 관리하는 replica 수 무시
+        - group: ""
+          kind: Secret
+          jsonPointers:
+            - /data  # 시크릿 값 변경 무시 (Vault가 관리)
+
+  syncPolicy:
+    preserveResourcesOnDeletion: true  # 서비스 삭제 시 리소스 보존

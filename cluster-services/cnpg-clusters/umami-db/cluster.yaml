@@ -1,0 +1,70 @@
+# CloudNativePG Cluster: umami-db
+# Umami 웹 분석 서비스용 PostgreSQL 18 클러스터
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: umami-db
+  namespace: umami
+  labels:
+    environment: dev
+    team: platform
+    managed-by: gitops
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: umami
+spec:
+  instances: 1
+
+  # SCP 내부 Harbor 레지스트리 전용 (외부 레지스트리 금지)
+  imageName: registry.example.com/cnpg/postgresql:18
+
+  bootstrap:
+    initdb:
+      database: umami
+      owner: umami
+      secret:
+        name: umami-db-secret
+      encoding: UTF8
+      localeCType: C
+      localeCollate: C
+
+  storage:
+    size: 20Gi
+    storageClass: scp-block-storage-retain
+
+  postgresql:
+    parameters:
+      max_connections: "100"
+      shared_buffers: "256MB"
+      effective_cache_size: "768MB"
+      maintenance_work_mem: "64MB"
+      checkpoint_completion_target: "0.9"
+      wal_buffers: "16MB"
+      default_statistics_target: "100"
+      random_page_cost: "1.1"
+      effective_io_concurrency: "200"
+      log_min_duration_statement: "1000"
+
+  monitoring:
+    enablePodMonitor: true
+
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 100m
+    limits:
+      memory: 512Mi
+      cpu: "1"
+
+  nodeSelector:
+    scp.skcc.com/region: kr-west1
+
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: scp.skcc.com/nodepool
+                operator: In
+                values:
+                  - platform
+                  - worker

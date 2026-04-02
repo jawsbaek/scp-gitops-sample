@@ -1,0 +1,73 @@
+# Argo CD RBAC ConfigMap
+# 팀별 권한 정책: admin, readonly, dev 역할 정의
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-rbac-cm
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: argocd-rbac-cm
+    app.kubernetes.io/part-of: argocd
+data:
+  # 기본 정책 (미인증 사용자)
+  policy.default: role:readonly
+
+  # CSV 형식 RBAC 정책
+  policy.csv: |
+    # ============================================================
+    # 역할 정의
+    # ============================================================
+
+    # 플랫폼 관리자: 모든 권한
+    p, role:platform-admin, applications, *, */*, allow
+    p, role:platform-admin, clusters, *, *, allow
+    p, role:platform-admin, repositories, *, *, allow
+    p, role:platform-admin, projects, *, *, allow
+    p, role:platform-admin, accounts, *, *, allow
+    p, role:platform-admin, gpgkeys, *, *, allow
+    p, role:platform-admin, logs, get, */*, allow
+    p, role:platform-admin, exec, create, */*, allow
+
+    # 인프라 팀: 인프라 프로젝트 전체 권한
+    p, role:infra-team, applications, get, infra/*, allow
+    p, role:infra-team, applications, sync, infra/*, allow
+    p, role:infra-team, applications, update, infra/*, allow
+    p, role:infra-team, applications, delete, infra/*, deny
+    p, role:infra-team, applications, action/*, infra/*, allow
+    p, role:infra-team, repositories, get, *, allow
+    p, role:infra-team, logs, get, infra/*, allow
+
+    # 개발팀: 앱 프로젝트 동기화 권한 (삭제 불가)
+    p, role:dev-team, applications, get, apps/*, allow
+    p, role:dev-team, applications, sync, apps/*, allow
+    p, role:dev-team, applications, action/restart, apps/*, allow
+    p, role:dev-team, logs, get, apps/*, allow
+    p, role:dev-team, applications, delete, apps/*, deny
+
+    # 플랫폼 팀: 플랫폼 서비스 관리
+    p, role:platform-team, applications, *, platform/*, allow
+    p, role:platform-team, repositories, get, *, allow
+    p, role:platform-team, logs, get, platform/*, allow
+    p, role:platform-team, exec, create, platform/*, allow
+
+    # 읽기 전용: 모든 프로젝트 조회만 가능
+    p, role:readonly, applications, get, */*, allow
+    p, role:readonly, repositories, get, *, allow
+    p, role:readonly, projects, get, *, allow
+    p, role:readonly, clusters, get, *, allow
+    p, role:readonly, logs, get, */*, allow
+
+    # ============================================================
+    # 그룹 -> 역할 매핑 (SCP IAM 그룹 연동)
+    # ============================================================
+    g, scp-platform-admin, role:platform-admin
+    g, scp-infra-team, role:infra-team
+    g, scp-dev-team, role:dev-team
+    g, scp-platform-team, role:platform-team
+    g, scp-readonly, role:readonly
+
+    # 로컬 관리자 계정
+    g, admin, role:platform-admin
+
+  # JWT 토큰 만료 시간 (8시간)
+  server.rbac.log.enforce.enable: "true"

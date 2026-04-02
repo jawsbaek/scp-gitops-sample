@@ -1,0 +1,18 @@
+# SCP SKE VolumeSnapshotClass
+#
+# - NFS(nfs-subdir-external-sc) 기반 PV는 스냅샷 미지원
+# - Block Storage(bs-sc) 기반 PV만 스냅샷 지원
+#
+# driver는 bs-sc의 provisioner와 동일하게 설정해야 합니다.
+# TODO: SCP SKE 클러스터에서 실제 드라이버 이름 확인 후 수정:
+#   kubectl get csidriver
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshotClass
+metadata:
+  name: bs-snapshot
+  annotations:
+    snapshot.storage.kubernetes.io/is-default-class: "true"
+  labels:
+    managed-by: scp-gitops
+driver: blockstorage.csi.samsungcloud.com
+deletionPolicy: Delete

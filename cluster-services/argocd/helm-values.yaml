@@ -1,0 +1,66 @@
+# ArgoCD Helm values (dev/staging 공통)
+# 이미지: registry.example.com 내부 레지스트리 전용
+global:
+  image:
+    repository: registry.example.com/argoproj/argocd
+    # TODO: harbor에 미러링된 실제 ArgoCD 이미지 태그 확인 후 교체
+    tag: "v2.13.3"
+
+# Redis 이미지
+redis:
+  image:
+    repository: registry.example.com/redis/redis
+    tag: "7.2.4-alpine"
+
+# ArgoCD 서버 설정
+server:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  # Istio Ambient Mesh 사용 — 별도 TLS 오프로드 불필요
+  extraArgs:
+    - --insecure
+
+# Application Controller
+controller:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 1
+      memory: 1Gi
+
+# Repo Server
+repoServer:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+# ApplicationSet Controller
+applicationSet:
+  replicas: 1
+
+# Dex (SSO) — 기본 비활성화, RBAC은 argocd-rbac-cm으로 관리
+dex:
+  enabled: false
+
+# ConfigMap 오버라이드 (기존 gitops-control-plane/argocd/argocd-cm.yaml 사용)
+configs:
+  cm:
+    create: false
+  rbac:
+    create: false
+  secret:
+    createSecret: true

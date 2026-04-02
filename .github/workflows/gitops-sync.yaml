@@ -1,0 +1,462 @@
+name: GitOps 동기화
+
+# [비활성화] 외부 시크릿(ARGOCD_SERVER, SLACK_WEBHOOK_URL 등)이 필요한 워크플로입니다.
+# SCP 인프라 연동이 준비되면 아래 주석을 해제하세요.
+# on:
+#   schedule:
+#     - cron: '0 0 * * 1-5'  # 평일 UTC 00:00 (KST 09:00)
+#   workflow_dispatch:
+
+# 비활성화 — 수동으로만 트리거 가능하도록 제한
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: '동기화할 환경 (all/dev/staging/prod)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - dev
+          - staging
+          - prod
+      force_sync:
+        description: '강제 동기화 (드리프트 무시하고 Git 상태로 덮어쓰기)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+env:
+  ARGOCD_VERSION: "2.10.5"
+
+jobs:
+  # ==========================================================================
+  # 1. 변경된 경로 감지
+  #    - infra  : environments/** 또는 modules/** 변경 시 true
+  #    - gitops : app-manifests/overlays/{env}/**, cluster-services/**,
+  #               gitops-control-plane/**, policies/** 변경 시 true
+  #    - 위 경로 외 변경만 있으면 infra=false, gitops=false → 이후 잡 전체 스킵
+  # ==========================================================================
+  detect-changes:
+    name: 변경 감지
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    outputs:
+      infra: ${{ steps.filter.outputs.infra }}
+      gitops: ${{ steps.filter.outputs.gitops }}
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v6
+
+      - name: 변경 파일 필터
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            # Terraform 인프라 경로 (environments 또는 모듈 변경)
+            infra:
+              - 'environments/**'
+              - 'modules/**'
+            # GitOps 경로 (앱 매니페스트, 클러스터 서비스, 컨트롤 플레인, 정책)
+            gitops:
+              - 'app-manifests/overlays/**'
+              - 'cluster-services/**'
+              - 'gitops-control-plane/**'
+              - 'policies/**'
+
+  # ==========================================================================
+  # 2. 동기화 대상 환경 계산
+  #    - 단일 main 브랜치 전략: push(브랜치)는 스킵, 태그로만 배포
+  #    - push (태그 v*.*.*): prod만 배포
+  #    - push (태그 v*.*.*-rc.*): staging만 배포
+  #    - workflow_dispatch: 입력값 그대로 (긴급 수동 동기화)
+  # ==========================================================================
+  compute-matrix:
+    name: 동기화 환경 계산
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    outputs:
+      environments: ${{ steps.set-matrix.outputs.environments }}
+      skip: ${{ steps.set-matrix.outputs.skip }}
+    steps:
+      - name: 매트릭스 계산
+        id: set-matrix
+        run: |
+          EVENT="${{ github.event_name }}"
+          INPUT_ENV="${{ github.event.inputs.environment }}"
+          REF="${{ github.ref }}"
+
+          if [ "$EVENT" = "push" ]; then
+            case "$REF" in
+              refs/tags/v*.*.*-rc.*)
+                # RC 태그 push → staging만 배포
+                echo 'environments=["staging"]'                  >> "$GITHUB_OUTPUT"
+                echo 'skip=false'                                >> "$GITHUB_OUTPUT"
+                ;;
+              refs/tags/v*.*.*)
+                # 정식 릴리스 태그 push → prod만 배포
+                echo 'environments=["prod"]'                     >> "$GITHUB_OUTPUT"
+                echo 'skip=false'                                >> "$GITHUB_OUTPUT"
+                ;;
+              *)
+                # 브랜치 push(main 포함)는 스킵 — 배포는 태그로만 수행
+                echo 'environments=[]'                           >> "$GITHUB_OUTPUT"
+                echo 'skip=true'                                 >> "$GITHUB_OUTPUT"
+                ;;
+            esac
+          elif [ "$INPUT_ENV" = "all" ] || [ -z "$INPUT_ENV" ]; then
+            echo 'environments=["dev","staging","prod"]'         >> "$GITHUB_OUTPUT"
+            echo 'skip=false'                                    >> "$GITHUB_OUTPUT"
+          elif [ "$INPUT_ENV" = "dev" ]; then
+            echo 'environments=["dev"]'                          >> "$GITHUB_OUTPUT"
+            echo 'skip=false'                                    >> "$GITHUB_OUTPUT"
+          elif [ "$INPUT_ENV" = "staging" ]; then
+            echo 'environments=["staging"]'                      >> "$GITHUB_OUTPUT"
+            echo 'skip=false'                                    >> "$GITHUB_OUTPUT"
+          elif [ "$INPUT_ENV" = "prod" ]; then
+            echo 'environments=["prod"]'                         >> "$GITHUB_OUTPUT"
+            echo 'skip=false'                                    >> "$GITHUB_OUTPUT"
+          else
+            echo 'environments=["dev","staging","prod"]'         >> "$GITHUB_OUTPUT"
+            echo 'skip=false'                                    >> "$GITHUB_OUTPUT"
+          fi
+
+  # ==========================================================================
+  # 3. Argo CD 동기화
+  #    - infra 또는 gitops 경로 변경이 있을 때만 실행 (경로 무관 변경은 스킵)
+  #    - compute-matrix에서 skip=true인 경우(main 브랜치 push 등)도 스킵
+  # ==========================================================================
+  argocd-sync:
+    name: Argo CD 동기화 (${{ matrix.environment }})
+    runs-on: ubuntu-latest
+    needs: [detect-changes, compute-matrix]
+    if: >-
+      always() &&
+      needs.compute-matrix.result == 'success' &&
+      needs.compute-matrix.outputs.skip != 'true' &&
+      (
+        needs.detect-changes.result == 'skipped' ||
+        needs.detect-changes.outputs.infra == 'true' ||
+        needs.detect-changes.outputs.gitops == 'true'
+      )
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: ${{ fromJSON(needs.compute-matrix.outputs.environments) }}
+    environment:
+      name: ${{ matrix.environment }}
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v6
+
+      - name: Argo CD CLI 설치
+        run: |
+          curl -sSL -o /usr/local/bin/argocd \
+            https://github.com/argoproj/argo-cd/releases/download/v${{ env.ARGOCD_VERSION }}/argocd-linux-amd64
+          # 체크섬 검증
+          curl -sSL -o /tmp/argocd_checksums.txt \
+            https://github.com/argoproj/argo-cd/releases/download/v${{ env.ARGOCD_VERSION }}/cli_checksums.txt
+          EXPECTED=$(grep argocd-linux-amd64 /tmp/argocd_checksums.txt | grep -v '.sha256' | awk '{print $1}')
+          ACTUAL=$(sha256sum /usr/local/bin/argocd | awk '{print $1}')
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "ArgoCD 체크섬 불일치! expected=$EXPECTED actual=$ACTUAL"
+            exit 1
+          fi
+          chmod +x /usr/local/bin/argocd
+          argocd version --client
+
+      - name: Argo CD 로그인
+        run: |
+          argocd login ${{ secrets.ARGOCD_SERVER }} \
+            --auth-token ${{ secrets[format('ARGOCD_AUTH_TOKEN_{0}', matrix.environment == 'prod' && 'PROD' || matrix.environment == 'staging' && 'STAGING' || 'DEV')] }} \
+            --grpc-web \
+            --insecure
+
+      - name: 현재 앱 상태 확인
+        id: app-status
+        run: |
+          echo "=== Argo CD 앱 상태 ===" >> "$GITHUB_STEP_SUMMARY"
+          argocd app list \
+            --selector "environment=${{ matrix.environment }}" \
+            --output wide 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Argo CD 동기화 실행
+        id: sync
+        run: |
+          SYNC_ARGS=(--prune --timeout 300)
+
+          # 강제 동기화 옵션
+          if [ "${{ github.event.inputs.force_sync }}" = "true" ]; then
+            SYNC_ARGS+=(--force)
+            echo "⚠️ 강제 동기화 모드로 실행합니다." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          APP_SELECTOR="environment=${{ matrix.environment }}"
+          echo "동기화 중인 앱: $APP_SELECTOR"
+
+          argocd app sync \
+            --selector "$APP_SELECTOR" \
+            "${SYNC_ARGS[@]}" 2>&1 | tee "/tmp/sync-${{ matrix.environment }}.txt"
+
+          EXIT_CODE=${PIPESTATUS[0]}
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          exit "$EXIT_CODE"
+        continue-on-error: true
+
+      - name: 동기화 상태 대기
+        id: wait
+        if: steps.sync.outcome == 'success'
+        run: |
+          argocd app wait \
+            --selector "environment=${{ matrix.environment }}" \
+            --health \
+            --timeout 600 2>&1 | tee "/tmp/wait-${{ matrix.environment }}.txt"
+        continue-on-error: true
+
+      - name: 동기화 결과 요약
+        if: always()
+        run: |
+          echo "## ${{ matrix.environment }} 환경 동기화 결과" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${{ steps.sync.outcome }}" = "success" ]; then
+            echo "✅ 동기화 성공" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "❌ 동기화 실패" >> "$GITHUB_STEP_SUMMARY"
+            cat "/tmp/sync-${{ matrix.environment }}.txt" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### 최종 앱 상태" >> "$GITHUB_STEP_SUMMARY"
+          argocd app list \
+            --selector "environment=${{ matrix.environment }}" \
+            --output wide >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+  # ==========================================================================
+  # 4. 드리프트 감지 (정기 실행 — 전 환경 검사)
+  # ==========================================================================
+  drift-detect:
+    name: 드리프트 감지 (${{ matrix.environment }})
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [dev, staging, prod]
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v6
+
+      - name: Argo CD CLI 설치
+        run: |
+          curl -sSL -o /usr/local/bin/argocd \
+            https://github.com/argoproj/argo-cd/releases/download/v${{ env.ARGOCD_VERSION }}/argocd-linux-amd64
+          # 체크섬 검증
+          curl -sSL -o /tmp/argocd_checksums.txt \
+            https://github.com/argoproj/argo-cd/releases/download/v${{ env.ARGOCD_VERSION }}/cli_checksums.txt
+          EXPECTED=$(grep argocd-linux-amd64 /tmp/argocd_checksums.txt | grep -v '.sha256' | awk '{print $1}')
+          ACTUAL=$(sha256sum /usr/local/bin/argocd | awk '{print $1}')
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "ArgoCD 체크섬 불일치! expected=$EXPECTED actual=$ACTUAL"
+            exit 1
+          fi
+          chmod +x /usr/local/bin/argocd
+
+      - name: Argo CD 로그인
+        run: |
+          argocd login ${{ secrets.ARGOCD_SERVER }} \
+            --auth-token ${{ secrets[format('ARGOCD_AUTH_TOKEN_{0}', matrix.environment == 'prod' && 'PROD' || matrix.environment == 'staging' && 'STAGING' || 'DEV')] }} \
+            --grpc-web \
+            --insecure
+
+      - name: 드리프트 감지
+        id: drift
+        run: |
+          DRIFTED_APPS=$(argocd app list \
+            --selector environment=${{ matrix.environment }} \
+            --output json | \
+            python3 -c "
+          import sys, json
+          apps = json.load(sys.stdin)
+          drifted = [a['metadata']['name'] for a in apps
+                     if a['status']['sync']['status'] == 'OutOfSync']
+          print('\n'.join(drifted))
+          " 2>/dev/null || echo "")
+
+          if [ -n "$DRIFTED_APPS" ]; then
+            echo "has_drift=true" >> "$GITHUB_OUTPUT"
+            echo "drifted_apps=$DRIFTED_APPS" >> "$GITHUB_OUTPUT"
+            echo "드리프트 감지된 앱:"
+            echo "$DRIFTED_APPS"
+          else
+            echo "has_drift=false" >> "$GITHUB_OUTPUT"
+            echo "드리프트 없음 ✅"
+          fi
+
+      - name: 드리프트 감지 시 이슈 생성
+        if: steps.drift.outputs.has_drift == 'true'
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const env = '${{ matrix.environment }}';
+            const driftedApps = `${{ steps.drift.outputs.drifted_apps }}`;
+            const now = new Date().toISOString();
+
+            const { data: existingIssues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              labels: ['drift-detection', env],
+              state: 'open'
+            });
+
+            const issueBody = `## 🔄 인프라 드리프트 감지
+
+            **환경**: \`${env}\`
+            **감지 시간**: ${now}
+            **드리프트 앱**:
+            \`\`\`
+            ${driftedApps}
+            \`\`\`
+
+            ## 조치 방법
+
+            ### 옵션 1: Git 상태로 복구 (권장)
+            \`\`\`bash
+            make argocd-sync
+            # 또는 수동으로:
+            argocd app sync --selector environment=${env} --prune
+            \`\`\`
+
+            ### 옵션 2: 실제 상태를 Git에 반영
+            실제 인프라 변경이 의도적인 경우:
+            1. 실제 상태를 Terraform 코드에 반영
+            2. PR 생성 및 리뷰
+            3. Merge 후 Argo CD 자동 동기화
+
+            ## 참고 링크
+            - [Argo CD 대시보드](https://${{ secrets.ARGOCD_SERVER }})
+            - [드리프트 감지 로그](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+
+            ---
+            *이 이슈는 GitOps 자동화 시스템에 의해 자동 생성되었습니다.*`;
+
+            if (existingIssues.length > 0) {
+              await github.rest.issues.createComment({
+                issue_number: existingIssues[0].number,
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                body: `## 드리프트 재감지 (${now})\n\n드리프트된 앱: \`${driftedApps}\``
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: `🔄 [드리프트] ${env} 환경 인프라 드리프트 감지`,
+                body: issueBody,
+                labels: ['drift-detection', env, 'automated']
+              });
+            }
+
+      - name: Slack 드리프트 알림
+        if: steps.drift.outputs.has_drift == 'true' && secrets.SLACK_WEBHOOK_URL != ''
+        uses: ./.github/actions/notify-slack
+        with:
+          payload: |
+            {
+              "text": "🔄 *인프라 드리프트 감지*",
+              "attachments": [
+                {
+                  "color": "warning",
+                  "fields": [
+                    {
+                      "title": "환경",
+                      "value": "${{ matrix.environment }}",
+                      "short": true
+                    },
+                    {
+                      "title": "드리프트 앱",
+                      "value": "${{ steps.drift.outputs.drifted_apps }}",
+                      "short": false
+                    },
+                    {
+                      "title": "Actions 링크",
+                      "value": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+                      "short": false
+                    }
+                  ]
+                }
+              ]
+            }
+          webhook_url: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+  # ==========================================================================
+  # 5. 동기화 결과 알림
+  # ==========================================================================
+  notify-sync-result:
+    name: 동기화 결과 알림
+    runs-on: ubuntu-latest
+    needs: argocd-sync
+    if: always() && github.event_name != 'schedule'
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v6
+
+      - name: Slack 성공 알림
+        if: needs.argocd-sync.result == 'success' && secrets.SLACK_WEBHOOK_URL != ''
+        uses: ./.github/actions/notify-slack
+        with:
+          payload: |
+            {
+              "text": "✅ *GitOps 동기화 완료*",
+              "attachments": [
+                {
+                  "color": "good",
+                  "fields": [
+                    {
+                      "title": "트리거",
+                      "value": "${{ github.event_name }} by ${{ github.actor }}",
+                      "short": true
+                    },
+                    {
+                      "title": "브랜치",
+                      "value": "${{ github.ref_name }}",
+                      "short": true
+                    },
+                    {
+                      "title": "커밋",
+                      "value": "${{ github.event.head_commit.message }}",
+                      "short": false
+                    }
+                  ]
+                }
+              ]
+            }
+          webhook_url: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+      - name: Slack 실패 알림
+        if: needs.argocd-sync.result == 'failure' && secrets.SLACK_WEBHOOK_URL != ''
+        uses: ./.github/actions/notify-slack
+        with:
+          payload: |
+            {
+              "text": "❌ *GitOps 동기화 실패*",
+              "attachments": [
+                {
+                  "color": "danger",
+                  "fields": [
+                    {
+                      "title": "Actions 링크",
+                      "value": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+                      "short": false
+                    }
+                  ]
+                }
+              ]
+            }
+          webhook_url: ${{ secrets.SLACK_WEBHOOK_URL }}

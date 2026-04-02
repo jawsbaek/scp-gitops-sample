@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - coredns-custom-cm.yaml
+
+# CoreDNS ConfigMap 패치 (기존 coredns ConfigMap에 병합)
+configMapGenerator: []

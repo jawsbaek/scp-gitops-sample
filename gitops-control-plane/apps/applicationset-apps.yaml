@@ -1,0 +1,198 @@
+# 애플리케이션 ApplicationSet (Dev/Staging) - 자동 배포
+# app-manifests/overlays/{dev,staging}/* 디렉토리를 스캔하여 Application 자동 생성
+# Dev 환경: 자동 배포 (PR merge 시 즉시 반영)
+# Staging 환경: 자동 배포 (통합 테스트 목적)
+# Prod 환경: 하단의 apps-applicationset-prod 참고 (수동 승인 필요)
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: apps-applicationset
+  namespace: argocd
+  labels:
+    team: platform
+    environment: management
+  annotations:
+    scp.skcc.com/description: "Dev/Staging 환경 비즈니스 애플리케이션 자동 배포 ApplicationSet"
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+
+  generators:
+    # Matrix Generator: 앱 x 환경 조합으로 Application 생성
+    - matrix:
+        generators:
+          # Git Generator: app-manifests/overlays/{dev,staging}/{app}/ 구조 스캔
+          # prod 환경은 apps-applicationset-prod에서 별도 관리
+          - git:
+              repoURL: https://git.example.com/platform/scp-gitops-gemini.git
+              revision: HEAD
+              directories:
+                - path: "app-manifests/overlays/dev/*"
+                - path: "app-manifests/overlays/staging/*"
+              # 특정 패턴 제외
+              - path: "app-manifests/overlays/*/base"
+                exclude: true
+          # 클러스터 설정 파일 기반 변수 추가
+          - list:
+              elements:
+                - registryUrl: registry.example.com
+
+  template:
+    metadata:
+      # Application 이름: {환경}-{앱명} 형식
+      # path 예시: app-manifests/overlays/dev/user-service
+      name: "{{index .path.segments 2}}-{{index .path.segments 3}}"
+      namespace: argocd
+      labels:
+        team: dev
+        environment: "{{index .path.segments 2}}"
+        app: "{{index .path.segments 3}}"
+        category: business-app
+        app.kubernetes.io/managed-by: argocd-applicationset
+      annotations:
+        scp.skcc.com/environment: "{{index .path.segments 2}}"
+        scp.skcc.com/app: "{{index .path.segments 3}}"
+        # 동기화 순서: 플랫폼 서비스 이후 (wave 5)
+        argocd.argoproj.io/sync-wave: "5"
+        # 알림 설정
+        notifications.argoproj.io/subscribe.on-sync-failed.slack: platform-alerts
+        notifications.argoproj.io/subscribe.on-health-degraded.slack: dev-alerts
+    spec:
+      project: apps
+      source:
+        repoURL: https://git.example.com/platform/scp-gitops-gemini.git
+        targetRevision: HEAD
+        path: "{{.path.path}}"
+        kustomize:
+          version: v4.4.0
+          # 환경별 이미지 태그 덮어쓰기는 각 overlay의 kustomization.yaml에서 설정
+
+      destination:
+        # 환경별 클러스터 선택
+        server: "https://ske-{{index .path.segments 2}}.service.example.internal:6443"
+        namespace: "{{index .path.segments 2}}-{{index .path.segments 3}}"
+
+      syncPolicy:
+        # Dev/Staging 환경: 자동 동기화 활성화
+        automated:
+          prune: true
+          selfHeal: true
+          allowEmpty: false
+        syncOptions:
+          - CreateNamespace=true
+          - PrunePropagationPolicy=foreground
+          - ApplyOutOfSyncOnly=true
+        retry:
+          limit: 3
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m
+
+      # HPA가 관리하는 replica 수 무시
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jsonPointers:
+            - /spec/replicas
+        - group: autoscaling
+          kind: HorizontalPodAutoscaler
+          jsonPointers:
+            - /spec/metrics
+
+  # 앱 삭제 시 리소스 보존 (데이터 보호)
+  syncPolicy:
+    preserveResourcesOnDeletion: true
+
+---
+# 프로덕션 ApplicationSet - 수동 승인 전용
+# app-manifests/overlays/prod/* 디렉토리를 스캔하여 Application 생성
+# automated 블록 없이 수동 sync만 허용 (argocd app sync 명령 또는 UI 에서 직접 실행)
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: apps-applicationset-prod
+  namespace: argocd
+  labels:
+    team: platform
+    environment: prod
+  annotations:
+    scp.skcc.com/description: "Prod 환경 비즈니스 애플리케이션 수동 배포 ApplicationSet (자동 배포 비활성화)"
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+
+  generators:
+    - matrix:
+        generators:
+          # Git Generator: app-manifests/overlays/prod/{app}/ 구조 스캔
+          - git:
+              repoURL: https://git.example.com/platform/scp-gitops-gemini.git
+              revision: HEAD
+              directories:
+                - path: "app-manifests/overlays/prod/*"
+              - path: "app-manifests/overlays/prod/base"
+                exclude: true
+          - list:
+              elements:
+                - registryUrl: registry.example.com
+
+  template:
+    metadata:
+      name: "{{index .path.segments 2}}-{{index .path.segments 3}}"
+      namespace: argocd
+      labels:
+        team: dev
+        environment: "{{index .path.segments 2}}"
+        app: "{{index .path.segments 3}}"
+        category: business-app
+        app.kubernetes.io/managed-by: argocd-applicationset
+      annotations:
+        scp.skcc.com/environment: "{{index .path.segments 2}}"
+        scp.skcc.com/app: "{{index .path.segments 3}}"
+        # 동기화 순서: 플랫폼 서비스 이후 (wave 5)
+        argocd.argoproj.io/sync-wave: "5"
+        # 알림 설정
+        notifications.argoproj.io/subscribe.on-sync-failed.slack: platform-alerts
+        notifications.argoproj.io/subscribe.on-health-degraded.slack: platform-alerts
+    spec:
+      project: apps
+      source:
+        repoURL: https://git.example.com/platform/scp-gitops-gemini.git
+        targetRevision: HEAD
+        path: "{{.path.path}}"
+        kustomize:
+          version: v4.4.0
+
+      destination:
+        server: "https://k8s-api.example.com:6443"
+        namespace: "prod-{{index .path.segments 3}}"
+
+      syncPolicy:
+        # Prod 환경: automated 블록 제거 → 수동 sync만 허용
+        # 배포 시: argocd app sync prod-{앱명} 명령 또는 Argo CD UI 에서 직접 실행
+        syncOptions:
+          - CreateNamespace=true
+          - PrunePropagationPolicy=foreground
+          - ApplyOutOfSyncOnly=true
+        retry:
+          limit: 3
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m
+
+      # HPA가 관리하는 replica 수 무시
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jsonPointers:
+            - /spec/replicas
+        - group: autoscaling
+          kind: HorizontalPodAutoscaler
+          jsonPointers:
+            - /spec/metrics
+
+  # 앱 삭제 시 리소스 보존 (데이터 보호)
+  syncPolicy:
+    preserveResourcesOnDeletion: true

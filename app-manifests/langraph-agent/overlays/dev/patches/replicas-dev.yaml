@@ -1,0 +1,4 @@
+# dev 환경: 레플리카 최소화 (비용 절감)
+- op: replace
+  path: /spec/replicas
+  value: 1

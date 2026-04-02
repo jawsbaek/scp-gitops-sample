@@ -1,0 +1,235 @@
+# Kyverno 정책: 승인된 레지스트리만 허용
+# Harbor SCP 내부 레지스트리 외 이미지 사용 차단
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: restrict-image-registries
+  annotations:
+    policies.kyverno.io/title: "SCP 승인 레지스트리 강제"
+    policies.kyverno.io/category: "보안 - 공급망"
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: "Pod"
+    policies.kyverno.io/description: >-
+      컨테이너 이미지는 반드시 SCP 승인 레지스트리(registry.example.com)에서
+      가져와야 합니다. 외부 레지스트리 사용은 공급망 보안 위험을 초래합니다.
+    scp.skcc.com/policy-version: "v1.0.0"
+    scp.skcc.com/policy-owner: "security-team"
+    scp.skcc.com/compliance: "공급망 보안, SLSA Level 2"
+spec:
+  validationFailureAction: enforce
+  background: true
+
+  rules:
+    # ============================================================
+    # 규칙 1: 일반 컨테이너 이미지 레지스트리 검증
+    # ============================================================
+    - name: validate-container-registries
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          # 시스템 네임스페이스 제외
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+          # Argo CD 자체 파드 제외
+          - resources:
+              namespaces:
+                - argocd
+          # Istio 시스템 제외
+          - resources:
+              namespaces:
+                - istio-system
+          # cert-manager 제외
+          - resources:
+              namespaces:
+                - cert-manager
+          # External Secrets 제외
+          - resources:
+              namespaces:
+                - external-secrets
+          # OpenBao (Vault) 제외
+          - resources:
+              namespaces:
+                - openbao
+                - vault
+      validate:
+        message: >-
+          [SCP-REG-001] 미승인 레지스트리 이미지 차단.
+          이미지는 다음 레지스트리에서만 가져올 수 있습니다:
+          - registry.example.com (SCP 메인 Harbor)
+          - service.example.internal (SCP 레지스트리)
+          외부 이미지는 Harbor로 미러링 후 사용하세요.
+        foreach:
+          - list: "request.object.spec.containers"
+            pattern:
+              image: "registry.example.com/* | service.example.internal/*"
+
+    # ============================================================
+    # 규칙 2: init 컨테이너 레지스트리 검증
+    # ============================================================
+    - name: validate-initcontainer-registries
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              selector:
+                matchExpressions:
+                  - key: app
+                    operator: Exists
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - argocd
+                - istio-system
+                - cert-manager
+          # External Secrets 제외
+          - resources:
+              namespaces:
+                - external-secrets
+          # OpenBao (Vault) 제외
+          - resources:
+              namespaces:
+                - openbao
+                - vault
+      preconditions:
+        any:
+          - key: "{{ request.object.spec.initContainers[] | length(@) }}"
+            operator: GreaterThanOrEquals
+            value: 1
+      validate:
+        message: >-
+          [SCP-REG-002] init 컨테이너 미승인 레지스트리 차단.
+          init 컨테이너도 SCP 승인 레지스트리(registry.example.com)를 사용해야 합니다.
+        foreach:
+          - list: "request.object.spec.initContainers"
+            pattern:
+              image: "registry.example.com/* | service.example.internal/*"
+
+    # ============================================================
+    # 규칙 3: 이미지 다이제스트 사용 강제 (운영 환경)
+    # ============================================================
+    - name: require-image-digest-prod
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaceSelector:
+                matchExpressions:
+                  - key: environment
+                    operator: In
+                    values:
+                      - production
+                      - prod
+      validate:
+        message: >-
+          [SCP-REG-003] 운영 환경 이미지 다이제스트 필수.
+          운영 환경에서는 이미지 태그 대신 SHA256 다이제스트를 사용해야 합니다.
+          예: registry.example.com/myapp:v1.0.0@sha256:abc123...
+        foreach:
+          - list: "request.object.spec.containers"
+            pattern:
+              image: "*@sha256:*"
+
+    # ============================================================
+    # 규칙 4: latest 태그 금지 (운영/스테이징 환경)
+    # ============================================================
+    - name: disallow-latest-tag
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaceSelector:
+                matchExpressions:
+                  - key: environment
+                    operator: In
+                    values:
+                      - production
+                      - prod
+                      - staging
+      validate:
+        message: >-
+          [SCP-REG-004] latest 태그 사용 금지.
+          운영/스테이징 환경에서 'latest' 태그는 재현 불가능한 배포를 만듭니다.
+          정확한 버전 태그 또는 SHA256 다이제스트를 사용하세요.
+        foreach:
+          - list: "request.object.spec.containers"
+            deny:
+              conditions:
+                any:
+                  - key: "{{ element.image }}"
+                    operator: Equals
+                    value: "*:latest"
+                  - key: "{{ element.image | contains(@, ':') }}"
+                    operator: Equals
+                    value: "false"
+
+---
+# Kyverno 정책: 이미지 서명 검증 (Sigstore Cosign)
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verify-image-signatures
+  annotations:
+    policies.kyverno.io/title: "컨테이너 이미지 서명 검증"
+    policies.kyverno.io/category: "보안 - 공급망"
+    policies.kyverno.io/severity: high
+    scp.skcc.com/policy-version: "v1.0.0"
+    scp.skcc.com/compliance: "SLSA Level 3, SCP 보안 정책"
+spec:
+  # 운영 환경에서는 enforce, 개발 환경에서는 audit
+  validationFailureAction: enforce
+  background: false  # 서명 검증은 실시간만
+
+  rules:
+    # ============================================================
+    # 규칙: Cosign으로 서명된 이미지만 허용 (운영 환경)
+    # ============================================================
+    - name: verify-cosign-signature
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaceSelector:
+                matchExpressions:
+                  - key: environment
+                    operator: In
+                    values:
+                      - production
+                      - prod
+      verifyImages:
+        - imageReferences:
+            - "registry.example.com/*"
+          # Cosign 공개 키로 서명 검증
+          attestors:
+            - count: 1
+              entries:
+                - keys:
+                    publicKeys: |-
+                      -----BEGIN PUBLIC KEY-----
+                      # SCP CI/CD 파이프라인 서명 키 (실제 운영 시 교체 필요)
+                      MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAExxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+                      xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx==
+                      -----END PUBLIC KEY-----
+                    rekor:
+                      # Sigstore Rekor 투명성 로그 URL (내부 인스턴스)
+                      url: https://rekor.example.com
+          # SBOM 검증 (소프트웨어 구성 목록)
+          attestations:
+            - predicateType: https://slsa.dev/provenance/v0.2
+              conditions:
+                - all:
+                    - key: "{{ buildType }}"
+                      operator: Equals
+                      value: "https://git.example.com/pipeline"

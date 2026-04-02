@@ -1,0 +1,21 @@
+name: Slack 알림
+description: GitOps 이벤트 Slack 알림 전송 (공통 복합 액션)
+
+inputs:
+  payload:
+    description: "Slack 메시지 JSON 페이로드"
+    required: true
+  webhook_url:
+    description: "Slack Webhook URL"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Slack 알림 전송
+      uses: slackapi/slack-github-action@v1
+      with:
+        payload: ${{ inputs.payload }}
+      env:
+        SLACK_WEBHOOK_URL: ${{ inputs.webhook_url }}
+        SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK

@@ -1,0 +1,24 @@
+version: 2
+updates:
+  # GitHub Actions 버전 자동 업데이트 (보안 패치 자동 반영)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Seoul"
+    # PR 레이블 자동 부착
+    labels:
+      - "dependencies"
+      - "github-actions"
+    # PR 제목 한국어 prefix
+    commit-message:
+      prefix: "chore(deps)"
+    # 동시 열린 PR 최대 수 제한
+    open-pull-requests-limit: 5
+    # 자동 머지 대상 — patch 버전만 (minor/major는 수동 검토)
+    groups:
+      github-actions-patch:
+        patterns: ["*"]
+        update-types: ["patch"]

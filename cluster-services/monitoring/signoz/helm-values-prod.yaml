@@ -1,0 +1,222 @@
+# ==============================================================
+# SigNoz Helm Values — prod 환경 오버라이드
+# ==============================================================
+# 기본값: helm-values.yaml 참조
+# 전략: HA 구성, 장기 데이터 보존, 고가용성, 자동 스케일링
+#        RTO < 15분, RPO < 5분 목표
+#
+# 네임스페이스: signoz-prod (dev/staging과 완전 독립)
+# 대상 클러스터: k8s-api.example.com
+# ==============================================================
+
+# ---------------------------------------------------------------
+# ClickHouse — prod HA 설정 (3노드 샤드 + 복제)
+# ---------------------------------------------------------------
+clickhouse:
+  # 3노드 HA (Shard 1 × Replica 3)
+  replicaCount: 3
+
+  persistence:
+    # 대용량 스토리지 (1Ti)
+    size: 1Ti
+
+  resources:
+    requests:
+      cpu: "2"
+      memory: 8Gi
+    limits:
+      cpu: "4"
+      memory: 16Gi
+
+  # 고성능 쿼리 설정
+  clickhouseConfig:
+    profiles:
+      default:
+        max_memory_usage: 12000000000  # 12GB
+        use_uncompressed_cache: 1
+        uncompressed_cache_size: 2000000000  # 2GB
+    # 데이터 TTL: 트레이스 90일, 메트릭 180일, 로그 90일
+    # (SigNoz QueryService signoz_conf.yaml 에서 별도 설정 필요)
+
+  # 노드 간 분산 강제 (가용성 최우선)
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: clickhouse
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: clickhouse
+
+  # Pod Disruption Budget
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 2  # 3노드 중 최소 2노드 유지
+
+  # 우선순위 클래스 (시스템 리소스 선점)
+  priorityClassName: system-cluster-critical
+
+  affinity:
+    # 노드 안티-어피니티 강제 (같은 노드에 2개 이상 배치 불가)
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: clickhouse
+          topologyKey: kubernetes.io/hostname
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: topology.kubernetes.io/region
+                operator: In
+                values:
+                  - kr-west1
+                  - kr-east1
+
+# ---------------------------------------------------------------
+# SigNoz 앱 — prod HA 설정
+# ---------------------------------------------------------------
+signoz:
+  # 2 → 3 복제본으로 증가
+  replicaCount: 3
+
+  resources:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi
+
+  persistence:
+    size: 20Gi
+
+  env:
+    - name: SIGNOZ_AUTH_OIDC_ENABLED
+      value: "true"
+    - name: SIGNOZ_OIDC_ISSUER_URL
+      value: "https://service.example.internal/realms/scp"
+    - name: SIGNOZ_OIDC_CLIENT_ID
+      valueFrom:
+        secretKeyRef:
+          name: signoz-oidc-secret
+          key: client-id
+    - name: SIGNOZ_OIDC_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: signoz-oidc-secret
+          key: client-secret
+    # prod 환경 식별 메타데이터
+    - name: CLUSTER_NAME
+      value: "ske-prod"
+    - name: SIGNOZ_ENVIRONMENT
+      value: "prod"
+    # 경고 임계값 강화
+    - name: LOG_LEVEL
+      value: "warn"
+
+  # 노드 간 분산 강제
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: signoz
+
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 2
+
+  # HPA 자동 스케일링
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+
+  priorityClassName: system-cluster-critical
+
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: signoz
+          topologyKey: kubernetes.io/hostname
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: topology.kubernetes.io/region
+                operator: In
+                values:
+                  - kr-west1
+                  - kr-east1
+
+# ---------------------------------------------------------------
+# OTel Collector — prod HA 설정
+# ---------------------------------------------------------------
+otelCollector:
+  # 기본 2 복제본 유지 (HPA로 스케일링)
+  replicaCount: 2
+
+  resources:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+
+  priorityClassName: system-cluster-critical
+
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: otel-collector
+            topologyKey: kubernetes.io/hostname
+
+# ---------------------------------------------------------------
+# Alertmanager — prod 알림 활성화
+# ---------------------------------------------------------------
+alertmanager:
+  enabled: true
+  replicaCount: 2
+
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      receiver: scp-ops-team
+      group_by: ["alertname", "cluster", "namespace"]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+    receivers:
+      - name: scp-ops-team
+        # SCP 내부 알림 채널 (Webhook)
+        webhook_configs:
+          - url: "https://service.example.internal/webhook/monitoring"
+            send_resolved: true

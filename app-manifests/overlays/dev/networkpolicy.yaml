@@ -1,0 +1,20 @@
+# dev 환경 앱 NetworkPolicy
+# 같은 네임스페이스 내 Pod 간 통신 허용
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-same-namespace
+  namespace: dev-apps
+  labels:
+    managed-by: scp-gitops
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - podSelector: {}

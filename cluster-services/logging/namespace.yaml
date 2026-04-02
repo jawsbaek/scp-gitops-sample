@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: logging
+  labels:
+    team: platform
+    managed-by: gitops
+    scp.skcc.com/managed-by: gitops
+    istio-injection: enabled

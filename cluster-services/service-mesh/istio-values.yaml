@@ -1,0 +1,132 @@
+# Istiod Helm Values
+# SKE(SCP Kubernetes Engine) 환경에 최적화된 Istio 설정
+# istio/istiod 차트 v1.29.0 기준 (이전: 1.20.0)
+# 트레이싱 백엔드: Jaeger/Zipkin → SigNoz(OTLP) 전환
+
+# ============================================================
+# 글로벌 설정
+# ============================================================
+global:
+  # 이미지 저장소 (SCP 내부 Harbor 사용)
+  hub: registry.example.com/istio
+  tag: "1.29.0"
+
+  # 프록시 설정
+  proxy:
+    image: proxyv2
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+    logLevel: warning
+    # 액세스 로그: OTEL Collector로 전송 (Telemetry API로 제어)
+    accessLogFile: ""
+    # 상호 TLS 자동 설정
+    autoMtls: true
+
+  pilot:
+    enabled: true
+
+# ============================================================
+# Istiod 설정
+# ============================================================
+pilot:
+  enabled: true
+  autoscaleEnabled: true
+  autoscaleMin: 2
+  autoscaleMax: 5
+  replicaCount: 2
+
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+
+  # Istiod 환경 변수 (1.29.x 최적화)
+  env:
+    PILOT_ENABLE_EDS_DEBOUNCE: "true"
+    PILOT_DEBOUNCE_AFTER: "100ms"
+    PILOT_DEBOUNCE_MAX: "10s"
+    # 1.29.x: Ambient Mesh GA (필요 시 활성화)
+    PILOT_ENABLE_AMBIENT: "false"
+
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    fsGroup: 65534
+
+  containerSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+
+  # 토폴로지 분산 배포
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app: istiod
+
+# ============================================================
+# 메시 설정 (MeshConfig)
+# SigNoz OTEL 연동 핵심 설정
+# ============================================================
+meshConfig:
+  # 트레이싱 활성화 (Telemetry API로 샘플링 제어)
+  enableTracing: true
+  defaultConfig:
+    holdApplicationUntilProxyStarts: true
+    proxyMetadata:
+      ISTIO_META_DNS_CAPTURE: "true"
+      ISTIO_META_DNS_AUTO_ALLOCATE: "true"
+    # 레거시 MeshConfig 트레이싱 비활성화 (Telemetry API 사용)
+    tracing: {}
+
+  # 확장 프로바이더 설정
+  # 변경: Jaeger/Zipkin → SigNoz OpenTelemetry
+  extensionProviders:
+    # SigNoz OTLP 트레이싱 (Jaeger 대체)
+    - name: otel-tracing
+      opentelemetry:
+        port: 4317
+        service: signoz-otel-collector.monitoring.svc.cluster.local
+        resource_detectors:
+          environment: {}  # 환경 변수에서 리소스 속성 자동 감지
+
+    # SigNoz OTLP 액세스 로그 (Envoy OTel ALS)
+    - name: otel-accesslog
+      envoyOtelAls:
+        service: signoz-otel-collector.monitoring.svc.cluster.local
+        port: 4317
+
+  # 기본 mTLS 프로토콜 버전
+  meshMTLS:
+    minProtocolVersion: TLSV1_3
+
+# ============================================================
+# 사이드카 주입 설정
+# ============================================================
+sidecarInjectorWebhook:
+  # 네임스페이스 레이블로 제어 (istio-injection: enabled)
+  enableNamespacesByDefault: false
+  injectedAnnotations:
+    traffic.sidecar.istio.io/excludeOutboundIPRanges: "169.254.0.0/16"
+
+# ============================================================
+# 텔레메트리 설정
+# 1.29.x: Telemetry API v1 CR로 제어 (telemetry.yaml 참조)
+# telemetry.v2는 1.29 공식 문서에서 제거됨
+# ============================================================
+telemetry:
+  enabled: true

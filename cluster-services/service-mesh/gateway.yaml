@@ -1,0 +1,232 @@
+# Istio Gateway 및 네트워크 정책 설정
+# SCP 클러스터 인그레스 게이트웨이, VirtualService, 보안 정책
+# 변경사항: Grafana VS, Kibana VS 제거 → SigNoz VS 추가
+---
+# 기본 인그레스 게이트웨이
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: scp-main-gateway
+  namespace: istio-system
+  labels:
+    team: platform
+    component: service-mesh
+  annotations:
+    scp.skcc.com/description: "SCP 메인 인그레스 게이트웨이"
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    # HTTPS 443 포트
+    - port:
+        number: 443
+        name: https
+        protocol: HTTPS
+      tls:
+        mode: SIMPLE
+        credentialName: scp-main-tls-secret  # cert-manager가 관리
+      hosts:
+        - "*.service.example.internal"
+        - "*service.example.internal"
+    # HTTP 80 포트 (HTTPS 리다이렉트)
+    - port:
+        number: 80
+        name: http
+        protocol: HTTP
+      tls:
+        httpsRedirect: true
+      hosts:
+        - "*.service.example.internal"
+        - "*service.example.internal"
+
+---
+# 내부 서비스 메시 게이트웨이 (서비스 간 mTLS 통신)
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: scp-internal-gateway
+  namespace: istio-system
+  labels:
+    team: platform
+    component: service-mesh
+  annotations:
+    scp.skcc.com/description: "SCP 내부 서비스 통신 게이트웨이"
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port:
+        number: 443
+        name: https-internal
+        protocol: HTTPS
+      tls:
+        mode: MUTUAL  # mTLS 강제
+        credentialName: scp-internal-mtls-secret
+      hosts:
+        - "*.cluster.local"
+
+---
+# Argo CD VirtualService
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: argocd-vs
+  namespace: argocd
+  labels:
+    team: platform
+    component: argocd
+spec:
+  hosts:
+    - argocd.example.com
+  gateways:
+    - istio-system/scp-main-gateway
+  http:
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: argocd-server.argocd.svc.cluster.local
+            port:
+              number: 80
+      timeout: 30s
+      retries:
+        attempts: 3
+        perTryTimeout: 10s
+
+---
+# SigNoz VirtualService (Grafana + Kibana 대체 통합 옵저버빌리티 UI)
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: signoz-vs
+  namespace: monitoring
+  labels:
+    team: platform
+    component: monitoring
+  annotations:
+    scp.skcc.com/description: "SigNoz 통합 옵저버빌리티 UI (메트릭+트레이스+로그)"
+spec:
+  hosts:
+    - signoz.service.example.internal
+  gateways:
+    - istio-system/scp-main-gateway
+  http:
+    - route:
+        - destination:
+            host: signoz-frontend.monitoring.svc.cluster.local
+            port:
+              number: 3301
+      timeout: 60s
+      retries:
+        attempts: 3
+        perTryTimeout: 20s
+
+---
+# 전역 mTLS 설정: PERMISSIVE (점진적 STRICT 전환)
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default-mtls
+  namespace: istio-system
+  labels:
+    team: platform
+    component: service-mesh
+  annotations:
+    scp.skcc.com/description: "전역 mTLS PERMISSIVE - 마이그레이션 완료 후 STRICT로 전환"
+spec:
+  mtls:
+    mode: PERMISSIVE
+
+---
+# 모니터링 네임스페이스: STRICT mTLS (SigNoz 보호)
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: monitoring-mtls
+  namespace: monitoring
+  labels:
+    team: platform
+    component: monitoring
+spec:
+  mtls:
+    mode: STRICT
+
+---
+# 로깅 네임스페이스: STRICT mTLS (OTEL Log Collector 보호)
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: logging-mtls
+  namespace: logging
+  labels:
+    team: platform
+    component: logging
+spec:
+  mtls:
+    mode: STRICT
+
+---
+# AuthorizationPolicy: 기본 거부 정책 (Zero-Trust)
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: deny-all-default
+  namespace: istio-system
+  labels:
+    team: platform
+    component: service-mesh
+  annotations:
+    scp.skcc.com/description: "Zero-Trust 기본 거부 정책"
+spec:
+  {}
+
+---
+# AuthorizationPolicy: SigNoz OTLP 엔드포인트 허용
+# 모든 앱 네임스페이스에서 SigNoz로 트레이스/메트릭/로그 전송 허용
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-signoz-otlp
+  namespace: monitoring
+  labels:
+    team: platform
+    component: monitoring
+  annotations:
+    scp.skcc.com/description: "앱에서 SigNoz OTEL Collector로의 데이터 전송 허용"
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opentelemetry-collector
+  action: ALLOW
+  rules:
+    - to:
+        - operation:
+            ports:
+              - "4317"  # OTLP gRPC
+              - "4318"  # OTLP HTTP
+
+---
+# AuthorizationPolicy: SigNoz UI 접근 허용 (Istio Gateway에서)
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-signoz-frontend
+  namespace: monitoring
+  labels:
+    team: platform
+    component: monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: frontend
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            namespaces:
+              - istio-system
+      to:
+        - operation:
+            ports:
+              - "3301"

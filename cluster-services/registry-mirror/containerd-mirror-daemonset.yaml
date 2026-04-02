@@ -1,0 +1,107 @@
+# containerd 미러 설정 DaemonSet
+# scp-registry-config ConfigMap의 endpoint 값을 읽어 hosts.toml을 노드에 동적으로 생성합니다.
+# SCP Container Registry private endpoint는 ArgoCD Application kustomize.patches로 환경별 주입됩니다.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: configure-containerd-mirror
+  namespace: registry-mirror
+  labels:
+    app.kubernetes.io/name: configure-containerd-mirror
+    app.kubernetes.io/component: node-configurator
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: configure-containerd-mirror
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: configure-containerd-mirror
+    spec:
+      hostPID: false
+      hostNetwork: false
+      terminationGracePeriodSeconds: 30
+      # 시스템 DaemonSet — 모든 노드에 스케줄
+      tolerations:
+        - operator: Exists
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: containerd-certs-d
+          hostPath:
+            path: /etc/containerd/certs.d
+            type: DirectoryOrCreate
+      initContainers:
+        # 초기화 컨테이너: scp-registry-config의 endpoint 값으로 hosts.toml을 노드에 생성
+        - name: write-mirror-config
+          image: registry.example.com/base/busybox:1.36.1
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: SCP_REGISTRY_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: scp-registry-config
+                  key: endpoint
+          volumeMounts:
+            - name: containerd-certs-d
+              mountPath: /host-certs-d
+          command:
+            - /bin/sh
+            - -c
+            - |
+              mkdir -p /host-certs-d/registry.k8s.io
+              cat > /host-certs-d/registry.k8s.io/hosts.toml << EOF
+              server = "https://registry.k8s.io"
+
+              [host."https://${SCP_REGISTRY_ENDPOINT}"]
+                capabilities = ["pull", "resolve"]
+              EOF
+              echo ">>> containerd 미러 설정 완료: ${SCP_REGISTRY_ENDPOINT}"
+              cat /host-certs-d/registry.k8s.io/hosts.toml
+      containers:
+        # 메인 컨테이너: ConfigMap 변경 시 Pod 재시작을 위한 감시 역할
+        - name: mirror-watcher
+          image: registry.example.com/base/busybox:1.36.1
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+          env:
+            - name: SCP_REGISTRY_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: scp-registry-config
+                  key: endpoint
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "containerd 미러 설정 완료: ${SCP_REGISTRY_ENDPOINT}"
+              echo "scp-registry-config 변경 시 Pod가 재시작되어 hosts.toml이 갱신됩니다."
+              while true; do sleep 3600; done

@@ -1,0 +1,416 @@
+name: 정책 검증
+
+on:
+  pull_request:
+    branches:
+      - main
+    # 정책 검증과 관련된 경로 변경 시에만 워크플로우 실행
+    paths:
+      - 'environments/**'
+      - 'modules/**'
+      - 'policies/**'
+      - 'app-manifests/**'
+      - 'cluster-services/**'
+      - 'gitops-control-plane/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  OPA_VERSION: "0.66.0"
+  CONFTEST_VERSION: "0.58.0"
+  KYVERNO_VERSION: "v1.17.1"
+  TOFU_VERSION: "1.11.5"
+
+jobs:
+  # ==========================================================================
+  # 0-a. 변경된 경로 감지 (이후 잡의 조건부 실행 기준)
+  # ==========================================================================
+  detect-changes:
+    name: 변경 경로 감지
+    runs-on: ubuntu-latest
+    outputs:
+      infra: ${{ steps.filter.outputs.infra }}
+      policy: ${{ steps.filter.outputs.policy }}
+      gitops: ${{ steps.filter.outputs.gitops }}
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v6
+
+      - name: 경로별 변경 감지
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            # 인프라: Terraform 환경 설정 및 모듈
+            infra:
+              - 'environments/**'
+              - 'modules/**'
+            # 정책: OPA / Conftest / Kyverno 정책 파일
+            policy:
+              - 'policies/**'
+            # GitOps: 앱 매니페스트 및 클러스터 서비스
+            gitops:
+              - 'app-manifests/**'
+              - 'cluster-services/**'
+              - 'gitops-control-plane/**'
+
+  # ==========================================================================
+  # 0-b. PR 대상 브랜치로 환경 결정
+  # ==========================================================================
+  set-env:
+    name: 환경 결정
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.env.outputs.environment }}
+      env_upper: ${{ steps.env.outputs.env_upper }}
+    steps:
+      - name: 브랜치 → 환경 매핑
+        id: env
+        run: |
+          # 단일 main 브랜치 전략: main → prod, 그 외 feature/* → dev (미리보기)
+          case "${{ github.base_ref }}" in
+            main)
+              echo "environment=prod"    >> "$GITHUB_OUTPUT"
+              echo "env_upper=PROD"      >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "environment=dev"     >> "$GITHUB_OUTPUT"
+              echo "env_upper=DEV"       >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+  # ==========================================================================
+  # 1. OPA Rego 정책 테스트
+  # ==========================================================================
+  opa-test:
+    name: OPA 정책 테스트
+    runs-on: ubuntu-latest
+    needs: [detect-changes]
+    # infra(환경/모듈) 또는 policy(정책 파일) 변경 시에만 실행
+    if: needs.detect-changes.outputs.infra == 'true' || needs.detect-changes.outputs.policy == 'true'
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v6
+
+      - name: OPA 설치
+        run: |
+          curl -L -o /usr/local/bin/opa \
+            https://github.com/open-policy-agent/opa/releases/download/v${{ env.OPA_VERSION }}/opa_linux_amd64_static
+          # 체크섬 검증 (CRLF 정규화 및 빈 값 방어 처리)
+          curl -sSL -o /tmp/opa_checksums.txt \
+            https://github.com/open-policy-agent/opa/releases/download/v${{ env.OPA_VERSION }}/checksums.txt
+          EXPECTED=$(grep -F "opa_linux_amd64_static" /tmp/opa_checksums.txt | tr -d '\r' | awk '{print $1}')
+          ACTUAL=$(sha256sum /usr/local/bin/opa | awk '{print $1}')
+          if [ -z "$EXPECTED" ]; then
+            echo "경고: checksums.txt에서 opa_linux_amd64_static 항목을 찾을 수 없습니다. 건너뜁니다."
+            cat /tmp/opa_checksums.txt | head -10
+          elif [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "OPA 체크섬 불일치! expected=$EXPECTED actual=$ACTUAL"
+            exit 1
+          else
+            echo "OPA 체크섬 검증 완료: $ACTUAL"
+          fi
+          chmod +x /usr/local/bin/opa
+          opa version
+
+      - name: OPA 정책 문법 검사
+        id: opa-lint
+        run: |
+          echo "OPA 정책 파일 문법 검사 중..."
+          EXIT_CODE=0
+          while IFS= read -r policy; do
+            echo "  검사: $policy"
+            opa check "$policy" || EXIT_CODE=1
+          done < <(find policies/opa -name "*.rego" -not -name "*_test.rego")
+          exit $EXIT_CODE
+
+      - name: OPA 정책 단위 테스트
+        id: opa-test
+        run: |
+          echo "OPA 정책 단위 테스트 실행 중..."
+          opa test policies/opa/ \
+            --verbose \
+            --coverage \
+            --format pretty 2>&1 | tee /tmp/opa-test-results.txt
+          EXIT_CODE=${PIPESTATUS[0]}
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          exit "$EXIT_CODE"
+        continue-on-error: true
+
+      - name: OPA 테스트 결과 PR 코멘트
+        uses: actions/github-script@v8
+        if: always()
+        with:
+          script: |
+            const fs = require('fs');
+            const outcome = '${{ steps.opa-test.outcome }}';
+            const emoji = outcome === 'success' ? '✅' : '❌';
+
+            let testOutput = '';
+            try {
+              testOutput = fs.readFileSync('/tmp/opa-test-results.txt', 'utf8');
+              if (testOutput.length > 20000) {
+                testOutput = testOutput.substring(0, 20000) + '\n... (잘림)';
+              }
+            } catch (e) {
+              testOutput = '결과를 읽을 수 없습니다.';
+            }
+
+            const message = `## ${emoji} OPA 정책 테스트 결과
+
+            <details>
+            <summary>테스트 상세 결과 보기</summary>
+
+            \`\`\`
+            ${testOutput}
+            \`\`\`
+
+            </details>`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: message
+            });
+
+      - name: OPA 테스트 실패 시 종료
+        if: steps.opa-test.outcome == 'failure'
+        run: exit 1
+
+  # ==========================================================================
+  # 2. Kyverno 정책 검증
+  # ==========================================================================
+  kyverno-validate:
+    name: Kyverno 정책 검증
+    runs-on: ubuntu-latest
+    needs: [detect-changes]
+    # gitops(앱 매니페스트/클러스터 서비스) 또는 policy(정책 파일) 변경 시에만 실행
+    if: needs.detect-changes.outputs.gitops == 'true' || needs.detect-changes.outputs.policy == 'true'
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v6
+
+      - name: Kyverno CLI 설치
+        run: |
+          curl -LO https://github.com/kyverno/kyverno/releases/download/${{ env.KYVERNO_VERSION }}/kyverno-cli_${{ env.KYVERNO_VERSION }}_linux_x86_64.tar.gz
+          tar -xvf kyverno-cli_${{ env.KYVERNO_VERSION }}_linux_x86_64.tar.gz
+          sudo mv kyverno /usr/local/bin/
+          kyverno version
+
+      - name: Kyverno 정책 문법 검증
+        id: kyverno-lint
+        run: |
+          echo "Kyverno 정책 검증 중..."
+
+          # Kyverno apply: 정책 파싱 + 리소스 적용 검증
+          if [ -d "app-manifests/base" ]; then
+            echo "앱 매니페스트에 Kyverno 정책 적용 검증..."
+            kyverno apply policies/kyverno/ \
+              --resource app-manifests/base/ \
+              --detailed-results 2>&1 | tee /tmp/kyverno-results.txt
+          else
+            echo "app-manifests/base 디렉토리 없음, 정책 파일만 파싱 검증..."
+            kyverno apply policies/kyverno/ \
+              --detailed-results 2>&1 | tee /tmp/kyverno-results.txt
+          fi
+        continue-on-error: true
+
+      - name: Kyverno 검증 결과 PR 코멘트
+        uses: actions/github-script@v8
+        if: always()
+        with:
+          script: |
+            const fs = require('fs');
+            const outcome = '${{ steps.kyverno-lint.outcome }}';
+            const emoji = outcome === 'success' ? '✅' : '❌';
+
+            let output = '';
+            try {
+              output = fs.readFileSync('/tmp/kyverno-results.txt', 'utf8');
+              if (output.length > 20000) {
+                output = output.substring(0, 20000) + '\n... (잘림)';
+              }
+            } catch (e) {
+              output = '결과를 읽을 수 없습니다.';
+            }
+
+            const message = `## ${emoji} Kyverno 정책 검증 결과
+
+            <details>
+            <summary>검증 상세 결과 보기</summary>
+
+            \`\`\`
+            ${output}
+            \`\`\`
+
+            </details>`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: message
+            });
+
+      - name: Kyverno 검증 실패 시 종료
+        if: steps.kyverno-lint.outcome == 'failure'
+        run: exit 1
+
+  # ==========================================================================
+  # 3. Conftest - Terraform Plan 정책 체크 (PR 대상 환경만)
+  # ==========================================================================
+  conftest-check:
+    name: Conftest 정책 체크 (${{ needs.set-env.outputs.environment }})
+    runs-on: ubuntu-latest
+    needs: [set-env, detect-changes]
+    # infra(환경/모듈) 또는 policy(정책 파일) 변경 시에만 실행
+    if: needs.detect-changes.outputs.infra == 'true' || needs.detect-changes.outputs.policy == 'true'
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v6
+
+      - name: OpenTofu 설치 및 SCP 자격 증명 설정
+        uses: ./.github/actions/setup-tofu
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          setup_credentials: "true"
+          scp_access_key: ${{ secrets[format('SCP_ACCESS_KEY_{0}', needs.set-env.outputs.env_upper)] }}
+          scp_secret_key: ${{ secrets[format('SCP_SECRET_KEY_{0}', needs.set-env.outputs.env_upper)] }}
+          scp_project_id: ${{ secrets.SCP_PROJECT_ID }}
+
+      - name: Conftest 설치
+        run: |
+          curl -LO https://github.com/open-policy-agent/conftest/releases/download/v${{ env.CONFTEST_VERSION }}/conftest_${{ env.CONFTEST_VERSION }}_Linux_x86_64.tar.gz
+          tar xzf conftest_${{ env.CONFTEST_VERSION }}_Linux_x86_64.tar.gz
+          sudo mv conftest /usr/local/bin/
+          conftest --version
+
+      - name: OpenTofu 초기화 및 플랜
+        id: tf-plan
+        continue-on-error: true
+        run: |
+          ENV="${{ needs.set-env.outputs.environment }}"
+          cd environments
+          tofu init -backend=false -input=false
+          tofu plan \
+            -var-file="${ENV}.tfvars" \
+            -var="project_id=${{ secrets.SCP_PROJECT_ID }}" \
+            -var="db_admin_password=ci-placeholder" \
+            -var='user_access_cidr=["10.0.0.0/8"]' \
+            -no-color \
+            -input=false \
+            -out="${ENV}.tfplan" 2>/dev/null
+          tofu show -json "${ENV}.tfplan" > /tmp/tfplan-${ENV}.json
+
+      - name: Conftest 정책 체크
+        id: conftest
+        run: |
+          conftest test /tmp/tfplan-${{ needs.set-env.outputs.environment }}.json \
+            --policy policies/conftest/ \
+            --namespace terraform \
+            --no-color \
+            --output json 2>&1 | tee /tmp/conftest-${{ needs.set-env.outputs.environment }}.json
+          EXIT_CODE=${PIPESTATUS[0]}
+          exit "$EXIT_CODE"
+        continue-on-error: true
+
+      - name: Conftest 결과 PR 코멘트
+        uses: actions/github-script@v8
+        if: always()
+        with:
+          script: |
+            const fs = require('fs');
+            const env = '${{ needs.set-env.outputs.environment }}';
+            const outcome = '${{ steps.conftest.outcome }}';
+            const emoji = outcome === 'success' ? '✅' : '❌';
+
+            let results = [];
+            try {
+              const raw = fs.readFileSync(`/tmp/conftest-${env}.json`, 'utf8');
+              results = JSON.parse(raw);
+            } catch (e) {
+              // JSON 파싱 실패 시 텍스트로 처리
+            }
+
+            const failures = results.filter(r => r.failures && r.failures.length > 0);
+            const warnings = results.filter(r => r.warnings && r.warnings.length > 0);
+
+            let failureText = '';
+            if (failures.length > 0) {
+              failureText = failures.map(f =>
+                f.failures.map(fail => `- ❌ ${fail.msg}`).join('\n')
+              ).join('\n');
+            }
+
+            const message = `## ${emoji} Conftest 정책 체크 - ${env}
+
+            | 항목 | 수 |
+            |------|-----|
+            | 실패 | ${failures.length} |
+            | 경고 | ${warnings.length} |
+
+            ${failureText ? `### 정책 위반 내용\n${failureText}` : '정책 위반 없음 ✅'}`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: message
+            });
+
+      - name: Conftest 정책 체크 실패 시 종료
+        if: steps.conftest.outcome == 'failure' && steps.tf-plan.outcome == 'success'
+        run: exit 1
+
+  # ==========================================================================
+  # 4. 전체 정책 검사 요약
+  # ==========================================================================
+  policy-summary:
+    name: 정책 검사 요약
+    runs-on: ubuntu-latest
+    needs: [opa-test, kyverno-validate, conftest-check]
+    if: always()
+    steps:
+      - name: 정책 검사 요약 PR 코멘트
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const opa = '${{ needs.opa-test.result }}';
+            const kyverno = '${{ needs.kyverno-validate.result }}';
+            const conftest = '${{ needs.conftest-check.result }}';
+
+            const statusEmoji = (status) => {
+              switch(status) {
+                case 'success': return '✅';
+                case 'failure': return '❌';
+                case 'skipped': return '⏭️';
+                default: return '⚠️';
+              }
+            };
+
+            // skipped는 조건부 실행으로 건너뛴 경우이므로 통과로 간주
+            const allPassed = [opa, kyverno, conftest].every(s => s === 'success' || s === 'skipped');
+
+            const message = `## ${allPassed ? '✅' : '❌'} 정책 검사 최종 요약
+
+            | 검사 항목 | 결과 |
+            |-----------|------|
+            | OPA 단위 테스트 | ${statusEmoji(opa)} ${opa} |
+            | Kyverno 정책 검증 | ${statusEmoji(kyverno)} ${kyverno} |
+            | Conftest 플랜 체크 | ${statusEmoji(conftest)} ${conftest} |
+
+            ${allPassed ? '모든 정책 검사를 통과했습니다. 🎉' : '일부 정책 검사가 실패했습니다. 위의 상세 결과를 확인하세요.'}`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: message
+            });

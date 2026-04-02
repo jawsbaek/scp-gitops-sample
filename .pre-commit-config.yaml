@@ -1,0 +1,86 @@
+# .pre-commit-config.yaml
+# 설치: pip install pre-commit && pre-commit install
+# 또는: make hooks-install
+#
+# 주요 훅:
+# 1. impact-review   — 변경 파일의 영향범위 경고 (커밋 차단 없음)
+# 2. terraform-fmt   — Terraform 포맷 자동 수정
+# 3. no-secrets      — 자격증명 하드코딩 검사
+
+repos:
+  # ── 로컬 훅 ──────────────────────────────────────────────────────────────
+  - repo: local
+    hooks:
+      - id: impact-review
+        name: "영향범위 리뷰 — 연결된 문서·README 갱신 권고"
+        entry: scripts/pre-commit-impact.sh
+        language: script
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+        verbose: true
+
+      - id: no-hardcoded-secrets
+        name: "자격증명 하드코딩 검사 (SCP 보안 정책)"
+        entry: bash -c '
+          if git diff --cached --name-only | xargs grep -lE "(access_key|secret_key|password|token)\s*=\s*\"[^\"${}]" 2>/dev/null | grep -v "\.tfvars$\|test\|example\|sample"; then
+            echo "❌ 자격증명 하드코딩 의심 패턴 발견. 환경변수 또는 Vault 사용 필수."
+            exit 1
+          fi
+        '
+        language: system
+        pass_filenames: false
+        stages: [pre-commit]
+
+      - id: no-latest-tag
+        name: "latest 이미지 태그 금지 (SCP 보안 정책)"
+        entry: bash -c '
+          if git diff --cached -- "*.yaml" "*.yml" | grep "^\+" | grep -E "image:.*:latest\b"; then
+            echo "❌ latest 태그 사용 금지. 명시적 버전 또는 SHA256 다이제스트를 사용하세요."
+            exit 1
+          fi
+        '
+        language: system
+        pass_filenames: false
+        stages: [pre-commit]
+
+      - id: no-forbidden-regions
+        name: "허용 리전 검사 (kr-west1, kr-east1만 허용)"
+        entry: bash -c '
+          FORBIDDEN=$(git diff --cached -- "*.tf" "*.tfvars" | grep "^\+" | grep -oE "kr-[a-z]+-[0-9a-z]+" | grep -vE "^(kr-west1|kr-east1)$" | sort -u || true)
+          if [[ -n "$FORBIDDEN" ]]; then
+            echo "❌ 허용되지 않은 리전 발견: $FORBIDDEN"
+            echo "   허용 리전: kr-west1, kr-east1 (SCP v2 제공 리전)"
+            exit 1
+          fi
+        '
+        language: system
+        pass_filenames: false
+        stages: [pre-commit]
+
+  # ── terraform-fmt ─────────────────────────────────────────────────────────
+  - repo: https://github.com/antonbabenko/pre-commit-terraform
+    rev: v1.96.1
+    hooks:
+      - id: terraform_fmt
+        name: "Terraform/OpenTofu 포맷 검사"
+        args: ["--args=-recursive"]
+
+  # ── 기본 파일 검사 ────────────────────────────────────────────────────────
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-yaml
+        name: "YAML 문법 검사"
+        args: ["--unsafe"]  # Kubernetes YAML의 custom tags 허용
+      - id: end-of-file-fixer
+        name: "파일 끝 개행 통일"
+        exclude: "^(.*\\.tfstate|.*\\.tfstate\\.backup)$"
+      - id: trailing-whitespace
+        name: "후행 공백 제거"
+        exclude: "^(.*\\.md)$"
+      - id: check-merge-conflict
+        name: "머지 충돌 마커 검사"
+      - id: check-added-large-files
+        name: "대용량 파일 추가 방지"
+        args: ["--maxkb=500"]

@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# SCP SKE StorageClass 패치
+# SKE가 사전 정의한 StorageClass를 덮어써서 기본값을 bs-sc(Block Storage)로 변경
+# storageclasses.yaml : nfs-subdir-external-sc 기본값 해제 + bs-sc 기본값 지정
+# volume-snapshot-class.yaml : Block Storage 기반 스냅샷 클래스 (bs-sc 전용)
+resources:
+  - storageclasses.yaml
+  - volume-snapshot-class.yaml

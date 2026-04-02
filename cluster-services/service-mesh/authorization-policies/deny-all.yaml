@@ -1,0 +1,12 @@
+# 기본 deny-all AuthorizationPolicy
+# 명시적으로 허용하지 않은 cross-namespace 트래픽 차단
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: deny-all
+  namespace: prod-apps
+  labels:
+    managed-by: scp-gitops
+spec:
+  # action 미설정 = DENY (기본값)
+  # rules 미설정 = 모든 트래픽 차단

@@ -1,0 +1,84 @@
+# NetworkPolicy: cnpg-system 내부 통신 허용
+# CNPG Operator ↔ PostgreSQL 파드 간 통신 (5432 primary, 6432 pgbouncer, 8000 metrics)
+---
+# CNPG Operator → PostgreSQL 클러스터 파드 통신
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cnpg-internal
+  namespace: cnpg-system
+  labels:
+    environment: dev
+    team: platform
+    managed-by: gitops
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # cnpg-system 내부 파드 간 통신 허용
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system
+      ports:
+        - port: 5432
+          protocol: TCP
+        - port: 6432
+          protocol: TCP
+        - port: 8000
+          protocol: TCP
+        - port: 9187
+          protocol: TCP
+  egress:
+    # cnpg-system 내부 통신
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system
+      ports:
+        - port: 5432
+          protocol: TCP
+        - port: 6432
+          protocol: TCP
+        - port: 8000
+          protocol: TCP
+    # Kubernetes API 서버 통신 (Operator 필수)
+    - to: []
+      ports:
+        - port: 443
+          protocol: TCP
+        - port: 6443
+          protocol: TCP
+    # DNS
+    - to: []
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+
+---
+# PostgreSQL 클러스터 네임스페이스 → cnpg-system (복제 스트림 허용)
+# itop, umami, langraph-agent → cnpg-system Operator Webhook 허용
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cnpg-webhook
+  namespace: cnpg-system
+  labels:
+    environment: dev
+    team: platform
+    managed-by: gitops
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cloudnative-pg
+  policyTypes:
+    - Ingress
+  ingress:
+    # Kubernetes API 서버에서 Webhook 호출 허용
+    - ports:
+        - port: 9443
+          protocol: TCP

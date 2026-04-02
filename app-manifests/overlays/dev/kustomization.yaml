@@ -1,0 +1,71 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# 기반 설정 상속
+resources:
+  - ../../base
+  - networkpolicy.yaml
+
+# 네임스페이스
+namespace: dev
+
+# 공통 레이블 추가
+commonLabels:
+  environment: dev
+
+# 공통 어노테이션
+commonAnnotations:
+  environment: dev
+  deployment-tier: development
+
+# 이미지 태그 재정의 (dev용 최신 이미지)
+images:
+  - name: registry.example.com/sample/app
+    newTag: "1.0.0-dev.1"
+
+# ConfigMap 재정의
+configMapGenerator:
+  - name: sample-app-config
+    behavior: merge
+    literals:
+      - APP_ENV=dev
+      - LOG_LEVEL=debug
+      - SERVER_PORT=8080
+
+# 패치: Deployment - dev 환경 설정
+patches:
+  # 레플리카 수: dev는 1개
+  - target:
+      kind: Deployment
+      name: sample-app
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+
+  # 리소스 제한 완화 (dev 환경은 절약)
+  - target:
+      kind: Deployment
+      name: sample-app
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: "50m"
+            memory: "64Mi"
+          limits:
+            cpu: "200m"
+            memory: "256Mi"
+
+  # HPA 최소/최대 레플리카 (dev)
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: sample-app
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 3

@@ -1,0 +1,18 @@
+# CloudNativePG Operator Dev 환경 오버라이드
+# 비용 절감을 위해 단일 레플리카 사용
+
+replicaCount: 1
+
+# Dev 리소스 절감
+resources:
+  requests:
+    memory: 128Mi
+    cpu: 50m
+  limits:
+    memory: 256Mi
+    cpu: 250m
+
+commonLabels:
+  environment: dev
+  team: platform
+  managed-by: gitops

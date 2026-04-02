@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: umami
+  namespace: umami
+  labels:
+    app.kubernetes.io/name: umami
+    app.kubernetes.io/component: web
+    team: platform
+    managed-by: gitops
+spec:
+  type: ClusterIP
+  selector:
+    app: umami
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+      protocol: TCP

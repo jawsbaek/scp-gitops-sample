@@ -1,0 +1,60 @@
+# CloudNativePG Operator ArgoCD Application
+# sync-wave: -2 (OpenBao 이후, DB 클러스터 이전에 설치)
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cnpg-operator-dev
+  namespace: argocd
+  labels:
+    team: platform
+    component: cnpg
+    environment: dev
+    managed-by: gitops
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    scp.skcc.com/description: "Dev 환경 CloudNativePG Operator"
+    scp.skcc.com/region: kr-west1
+    # DB Operator는 시크릿 관리(-5) 이후, 앱(-1) 이전에 배포
+    argocd.argoproj.io/sync-wave: "-2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+
+  source:
+    repoURL: https://git.example.com/platform/scp-gitops.git
+    targetRevision: HEAD
+    path: cluster-services/cnpg
+    kustomize:
+      namePrefix: ""
+
+  destination:
+    server: https://k8s-api.example.com:6443
+    namespace: cnpg-system
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      jsonPointers:
+        - /webhooks/0/clientConfig/caBundle
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      jsonPointers:
+        - /webhooks/0/clientConfig/caBundle

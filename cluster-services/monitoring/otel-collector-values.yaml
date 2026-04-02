@@ -1,0 +1,217 @@
+# OpenTelemetry Collector Helm Values
+# SCP 환경 메트릭/트레이스/이벤트 수집 - SigNoz 연동
+# opentelemetry-collector 차트 v0.108.0 기준
+
+# ============================================================
+# 기본 설정
+# ============================================================
+mode: deployment  # 중앙 수집기 (로그 DaemonSet은 logging/ 에서 별도 관리)
+replicaCount: 2
+
+image:
+  repository: registry.example.com/otel/opentelemetry-collector-contrib
+  tag: "0.115.0"
+  pullPolicy: IfNotPresent
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    cpu: "1"
+    memory: 2Gi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65534
+  fsGroup: 65534
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 65534
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
+
+# ============================================================
+# RBAC 설정 (Kubernetes 메타데이터 수집)
+# ============================================================
+clusterRole:
+  create: true
+  rules:
+    - apiGroups: [""]
+      resources: ["nodes", "pods", "namespaces", "endpoints", "services"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["apps"]
+      resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["batch"]
+      resources: ["jobs", "cronjobs"]
+      verbs: ["get", "list", "watch"]
+
+# ============================================================
+# OpenTelemetry 파이프라인 설정
+# ============================================================
+config:
+  receivers:
+    # OTLP 수신 (애플리케이션 → Collector)
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+
+    # Kubernetes 이벤트 수집
+    k8s_events:
+      auth_type: serviceAccount
+      namespaces: []  # 전체 네임스페이스
+
+    # Kubernetes 메트릭 (kube-state-metrics, node-exporter 대체)
+    prometheus:
+      config:
+        scrape_configs:
+          # Kubernetes API 서버 메트릭
+          - job_name: kubernetes-apiservers
+            kubernetes_sd_configs:
+              - role: endpoints
+            scheme: https
+            tls_config:
+              ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+              insecure_skip_verify: true
+            bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+            relabel_configs:
+              - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+                action: keep
+                regex: default;kubernetes;https
+
+          # SCP SKE API 메트릭
+          - job_name: scp-ske-api
+            static_configs:
+              - targets:
+                  - k8s-api.example.com:9090
+            metrics_path: /metrics
+            scheme: https
+            tls_config:
+              insecure_skip_verify: false
+              ca_file: /etc/ssl/certs/scp-ca.crt
+
+          # 파드 메트릭 (어노테이션 기반 자동 스크랩)
+          - job_name: kubernetes-pods
+            kubernetes_sd_configs:
+              - role: pod
+            relabel_configs:
+              - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+                action: keep
+                regex: "true"
+              - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+                action: replace
+                target_label: __metrics_path__
+                regex: (.+)
+
+  processors:
+    # 메모리 제한 (OOM 방지)
+    memory_limiter:
+      check_interval: 2s
+      limit_mib: 1536
+      spike_limit_mib: 256
+
+    # Kubernetes 어트리뷰트 보강
+    k8sattributes:
+      auth_type: serviceAccount
+      passthrough: false
+      extract:
+        metadata:
+          - k8s.pod.name
+          - k8s.pod.uid
+          - k8s.deployment.name
+          - k8s.namespace.name
+          - k8s.node.name
+          - k8s.pod.start_time
+          - k8s.replicaset.name
+          - k8s.statefulset.name
+          - k8s.daemonset.name
+        labels:
+          - tag_name: app.kubernetes.io/name
+            key: app.kubernetes.io/name
+            from: pod
+          - tag_name: app.kubernetes.io/version
+            key: app.kubernetes.io/version
+            from: pod
+      pod_association:
+        - sources:
+            - from: resource_attribute
+              name: k8s.pod.ip
+        - sources:
+            - from: connection
+
+    # 리소스 자동 감지
+    resourcedetection:
+      detectors: [env, k8snode]
+      timeout: 2s
+      override: false
+
+    # SCP 메타데이터 추가
+    attributes/scp_metadata:
+      actions:
+        - key: cluster_name
+          value: "ske-management"
+          action: insert
+        - key: region
+          value: "kr-west1"
+          action: insert
+        - key: environment
+          value: "management"
+          action: insert
+        - key: cloud.provider
+          value: "scp"
+          action: insert
+
+    # 배치 처리 (성능 최적화)
+    batch:
+      send_batch_size: 1000
+      timeout: 10s
+      send_batch_max_size: 2000
+
+  exporters:
+    # SigNoz ClickHouse 직접 내보내기 (트레이스)
+    otlp/signoz:
+      endpoint: "signoz-otel-collector.monitoring.svc.cluster.local:4317"
+      tls:
+        insecure: true  # 클러스터 내부 통신 (Istio mTLS가 처리)
+
+  service:
+    pipelines:
+      # 트레이스 파이프라인
+      traces:
+        receivers: [otlp]
+        processors: [memory_limiter, k8sattributes, resourcedetection, attributes/scp_metadata, batch]
+        exporters: [otlp/signoz]
+
+      # 메트릭 파이프라인
+      metrics:
+        receivers: [otlp, prometheus]
+        processors: [memory_limiter, k8sattributes, resourcedetection, attributes/scp_metadata, batch]
+        exporters: [otlp/signoz]
+
+      # 로그/이벤트 파이프라인
+      logs:
+        receivers: [otlp, k8s_events]
+        processors: [memory_limiter, k8sattributes, resourcedetection, attributes/scp_metadata, batch]
+        exporters: [otlp/signoz]
+
+# ============================================================
+# 서비스 포트 설정
+# ============================================================
+ports:
+  otlp:
+    enabled: true
+    containerPort: 4317
+    servicePort: 4317
+    protocol: TCP
+  otlp-http:
+    enabled: true
+    containerPort: 4318
+    servicePort: 4318
+    protocol: TCP

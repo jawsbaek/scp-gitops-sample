@@ -1,0 +1,146 @@
+# 애플리케이션 AppProject
+# 비즈니스 애플리케이션 배포를 위한 프로젝트
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: apps
+  namespace: argocd
+  labels:
+    team: platform
+    environment: management
+  annotations:
+    scp.skcc.com/description: "SCP 비즈니스 애플리케이션 관리 프로젝트"
+    scp.skcc.com/owner: "dev-team"
+spec:
+  description: "SCP 비즈니스 애플리케이션 (마이크로서비스, API, 프론트엔드)"
+
+  # 허용된 소스 저장소
+  sourceRepos:
+    - "https://git.example.com/platform/scp-gitops-gemini.git"
+    - "https://git.example.com/apps/*.git"
+    - "https://registry.example.com/chartrepo/apps"
+
+  # 배포 가능한 대상 클러스터 및 네임스페이스
+  destinations:
+    # Dev 환경
+    - server: https://k8s-api.example.com:6443
+      namespace: "dev-*"
+    - server: https://k8s-api.example.com:6443
+      namespace: "app-*"
+    # Staging 환경
+    - server: https://k8s-api.example.com:6443
+      namespace: "staging-*"
+    - server: https://k8s-api.example.com:6443
+      namespace: "app-*"
+    # Prod 환경 (엄격한 네임스페이스 제한)
+    - server: https://k8s-api.example.com:6443
+      namespace: "prod-*"
+    - server: https://k8s-api.example.com:6443
+      namespace: "app-*"
+
+  # 클러스터 전역 리소스 제한 (애플리케이션 프로젝트는 클러스터 리소스 생성 불가)
+  clusterResourceBlacklist:
+    - group: ""
+      kind: Namespace
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+    - group: storage.k8s.io
+      kind: StorageClass
+
+  # 네임스페이스 레벨 리소스 허용 목록 (제한적)
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: Secret
+    - group: ""
+      kind: ServiceAccount
+    - group: ""
+      kind: PersistentVolumeClaim
+    - group: apps
+      kind: Deployment
+    - group: apps
+      kind: StatefulSet
+    - group: apps
+      kind: ReplicaSet
+    - group: batch
+      kind: Job
+    - group: batch
+      kind: CronJob
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+    # Istio 리소스
+    - group: networking.istio.io
+      kind: VirtualService
+    - group: networking.istio.io
+      kind: DestinationRule
+    # External Secrets
+    - group: external-secrets.io
+      kind: ExternalSecret
+
+  # 역할 정의
+  roles:
+    - name: app-admin
+      description: "애플리케이션 프로젝트 관리자"
+      policies:
+        - p, proj:apps:app-admin, applications, *, apps/*, allow
+      groups:
+        - scp-platform-admin
+    - name: app-developer
+      description: "개발팀: 동기화 및 재시작만 가능"
+      policies:
+        - p, proj:apps:app-developer, applications, get, apps/*, allow
+        - p, proj:apps:app-developer, applications, sync, apps/*, allow
+        - p, proj:apps:app-developer, applications, action/restart, apps/*, allow
+        - p, proj:apps:app-developer, logs, get, apps/*, allow
+      groups:
+        - scp-dev-team
+    - name: app-readonly
+      description: "읽기 전용"
+      policies:
+        - p, proj:apps:app-readonly, applications, get, apps/*, allow
+      groups:
+        - scp-readonly
+
+  # 고아 리소스 경고
+  orphanedResources:
+    warn: true
+
+  # 운영 환경 배포 창 제한
+  syncWindows:
+    # 운영 환경: 업무 시간에만 배포 허용 (월-금 09:00-18:00)
+    - kind: allow
+      schedule: "0 9 * * 1-5"
+      duration: 9h
+      applications:
+        - "*"
+      clusters:
+        - "https://k8s-api.example.com:6443"
+      namespaces:
+        - "prod-*"
+      manualSync: false
+    # 긴급 패치: 주말/야간 수동 동기화 허용
+    - kind: deny
+      schedule: "0 18 * * *"
+      duration: 15h
+      applications:
+        - "*"
+      clusters:
+        - "https://k8s-api.example.com:6443"
+      namespaces:
+        - "prod-*"
+      manualSync: true  # 긴급 시 수동 배포 허용

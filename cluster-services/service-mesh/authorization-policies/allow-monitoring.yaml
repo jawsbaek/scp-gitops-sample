@@ -1,0 +1,17 @@
+# monitoring 네임스페이스의 Prometheus scraping 허용
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-monitoring-scrape
+  namespace: prod-apps
+  labels:
+    managed-by: scp-gitops
+spec:
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            namespaces: ["monitoring"]
+      to:
+        - operation:
+            ports: ["9090", "8080", "8443"]

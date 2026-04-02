@@ -1,0 +1,78 @@
+# CloudNativePG Cluster: langraph-agent-db
+# LangGraph AI Agent 서비스용 PostgreSQL 18 + pgvector 클러스터
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: langraph-agent-db
+  namespace: langraph-agent
+  labels:
+    environment: dev
+    team: platform
+    managed-by: gitops
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: langraph-agent
+spec:
+  instances: 1
+
+  # pgvector 확장 포함 PostgreSQL 18 이미지 (벡터 검색 지원)
+  imageName: registry.example.com/cnpg/postgresql:18-pgvector
+
+  bootstrap:
+    initdb:
+      database: langraph_agent
+      owner: langraph
+      secret:
+        name: langraph-agent-db-secret
+      encoding: UTF8
+      localeCType: C
+      localeCollate: C
+      # pgvector 확장 초기 로드
+      postInitSQL:
+        - "CREATE EXTENSION IF NOT EXISTS vector;"
+        - "CREATE EXTENSION IF NOT EXISTS pg_trgm;"
+
+  storage:
+    size: 20Gi
+    storageClass: scp-block-storage-retain
+
+  postgresql:
+    parameters:
+      # pgvector 확장 사전 로드 (벡터 인덱스 지원)
+      shared_preload_libraries: "vector"
+      max_connections: "100"
+      shared_buffers: "256MB"
+      effective_cache_size: "768MB"
+      maintenance_work_mem: "128MB"  # 벡터 인덱스 빌드에 더 많은 메모리 필요
+      checkpoint_completion_target: "0.9"
+      wal_buffers: "16MB"
+      default_statistics_target: "100"
+      random_page_cost: "1.1"
+      effective_io_concurrency: "200"
+      log_min_duration_statement: "1000"
+      # 벡터 검색 최적화
+      work_mem: "64MB"
+
+  monitoring:
+    enablePodMonitor: true
+
+  resources:
+    requests:
+      memory: 512Mi
+      cpu: 200m
+    limits:
+      memory: 1Gi
+      cpu: "2"
+
+  nodeSelector:
+    scp.skcc.com/region: kr-west1
+
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: scp.skcc.com/nodepool
+                operator: In
+                values:
+                  - platform
+                  - worker

@@ -1,0 +1,20 @@
+# Istio Ambient Mesh — AuthorizationPolicy
+# Ambient Mesh에서는 PeerAuthentication 대신 AuthorizationPolicy로 L4 접근 제어
+# ztunnel이 mTLS를 자동 처리하므로 PeerAuthentication STRICT 설정 불필요
+#
+# 참고: Ambient Mesh L4 정책은 ztunnel에서 처리
+#       L7 정책은 waypoint proxy를 통해 적용
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-within-namespace
+  namespace: istio-system
+  labels:
+    managed-by: scp-gitops
+spec:
+  # mesh-wide 기본 정책: 같은 네임스페이스 내 통신 허용
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            namespaces: ["istio-system"]

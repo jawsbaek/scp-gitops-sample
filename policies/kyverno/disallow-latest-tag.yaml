@@ -1,0 +1,36 @@
+# latest 이미지 태그 사용 금지
+# latest 태그는 재현 불가능한 배포를 야기하고 보안 위험을 증가시킴
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-latest-tag
+  annotations:
+    policies.kyverno.io/title: latest 태그 사용 금지
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      컨테이너 이미지에 'latest' 태그 또는 태그 없는 이미지 사용을 금지합니다.
+      명시적 버전 태그를 사용하여 재현 가능한 배포를 보장하세요.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: disallow-latest-tag
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      validate:
+        message: "'latest' 태그 또는 태그 없는 이미지는 사용할 수 없습니다. 명시적 버전 태그를 사용하세요."
+        foreach:
+          - list: "request.object.spec.containers"
+            deny:
+              conditions:
+                any:
+                  - key: "{{ element.image }}"
+                    operator: Equals
+                    value: "*:latest"
+                  - key: "{{ element.image }}"
+                    operator: NotContains
+                    value: ":"

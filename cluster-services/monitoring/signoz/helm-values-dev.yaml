@@ -1,0 +1,130 @@
+# ==============================================================
+# SigNoz Helm Values — dev 환경 오버라이드
+# ==============================================================
+# 기본값: helm-values.yaml 참조
+# 전략: 리소스 최소화, 단일 복제본, 짧은 보존 기간
+#        개발자 빠른 피드백을 위한 경량 설정
+#
+# 네임스페이스: signoz-dev (staging/prod와 완전 독립)
+# 대상 클러스터: k8s-api.example.com
+# ==============================================================
+
+# ---------------------------------------------------------------
+# ClickHouse — dev 경량화 설정
+# ---------------------------------------------------------------
+clickhouse:
+  # 단일 노드 (dev는 HA 불필요)
+  replicaCount: 1
+
+  persistence:
+    # 스토리지 최소화 (50Gi)
+    size: 50Gi
+
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      cpu: "1"
+      memory: 4Gi
+
+  # 데이터 보존 단축 (7일)
+  clickhouseConfig:
+    profiles:
+      default:
+        max_memory_usage: 2000000000  # 2GB
+
+  # topologySpread 완화 (dev 클러스터 노드 수 제한)
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: clickhouse
+
+# ---------------------------------------------------------------
+# SigNoz 앱 — dev 경량화
+# ---------------------------------------------------------------
+signoz:
+  # 단일 복제본
+  replicaCount: 1
+
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 2Gi
+
+  persistence:
+    size: 5Gi
+
+  env:
+    - name: SIGNOZ_AUTH_OIDC_ENABLED
+      value: "true"
+    - name: SIGNOZ_OIDC_ISSUER_URL
+      value: "https://service.example.internal/realms/scp"
+    - name: SIGNOZ_OIDC_CLIENT_ID
+      valueFrom:
+        secretKeyRef:
+          name: signoz-oidc-secret
+          key: client-id
+    - name: SIGNOZ_OIDC_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: signoz-oidc-secret
+          key: client-secret
+    # dev 환경 식별 메타데이터
+    - name: CLUSTER_NAME
+      value: "ske-dev"
+    - name: SIGNOZ_ENVIRONMENT
+      value: "dev"
+    # 로그 레벨 상향 (디버깅 용이)
+    - name: LOG_LEVEL
+      value: "debug"
+
+  # dev: topologySpread 완화
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: signoz
+
+# ---------------------------------------------------------------
+# OTel Collector — dev 경량화
+# ---------------------------------------------------------------
+otelCollector:
+  # 단일 복제본
+  replicaCount: 1
+
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+
+# ---------------------------------------------------------------
+# 추가 dev 전용 설정
+# ---------------------------------------------------------------
+# HPA 비활성화 (dev 비용 절감)
+# autoscaling:
+#   enabled: false
+
+# 알림 규칙 완화 (dev는 경보 임계값 높게 설정)
+alertmanager:
+  enabled: false  # dev 환경에서 알림 불필요
+
+# ---------------------------------------------------------------
+# Schema Migrator — registry.example.com 이미지 사용
+# ---------------------------------------------------------------
+schemaMigrator:
+  image:
+    registry: registry.example.com
+    repository: signoz/signoz
+    tag: "v0.110.1"

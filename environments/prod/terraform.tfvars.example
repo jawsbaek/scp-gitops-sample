@@ -1,0 +1,148 @@
+# 프로덕션 환경 변수값 설정
+# 프로덕션 환경은 고사양, 고가용성, 멀티 AZ 구성을 사용합니다.
+# 이 파일의 변경은 반드시 코드 리뷰와 변경관리 프로세스를 거쳐야 합니다.
+# 민감한 자격 증명은 절대 이 파일에 포함하지 않습니다.
+
+# =============================================
+# 공통 설정
+# =============================================
+region      = "KR-1"
+account_id  = "prd-project"
+environment = "prod"
+
+common_tags = {
+  Project     = "scp-gitops"
+  Environment = "prod"
+  Team        = "platform"
+  CostCenter  = "prd-infra"
+  ManagedBy   = "terraform"
+  Criticality = "high"
+  DataClass   = "confidential"
+}
+
+# =============================================
+# VPC 설정 (프로덕션: 멀티 AZ, 대규모)
+# =============================================
+vpc_name = "scp-gitops-prd-vpc"
+vpc_cidr = "10.30.0.0/16"
+
+# 프로덕션: 2개 AZ에 퍼블릭 서브넷 (로드밸런서 배치)
+public_subnets = [
+  {
+    name              = "prd-public-subnet-1"
+    cidr              = "10.30.1.0/24"
+    availability_zone = "KR-1a"
+  },
+  {
+    name              = "prd-public-subnet-2"
+    cidr              = "10.30.2.0/24"
+    availability_zone = "KR-1b"
+  }
+]
+
+# 프로덕션: 4개 AZ에 프라이빗 서브넷 (워크로드 + DB 분리)
+private_subnets = [
+  {
+    name              = "prd-private-subnet-app-1"
+    cidr              = "10.30.10.0/24"
+    availability_zone = "KR-1a"
+  },
+  {
+    name              = "prd-private-subnet-app-2"
+    cidr              = "10.30.11.0/24"
+    availability_zone = "KR-1b"
+  },
+  {
+    name              = "prd-private-subnet-db-1"
+    cidr              = "10.30.20.0/24"
+    availability_zone = "KR-1a"
+  },
+  {
+    name              = "prd-private-subnet-db-2"
+    cidr              = "10.30.21.0/24"
+    availability_zone = "KR-1b"
+  }
+]
+
+# =============================================
+# SKE 클러스터 설정 (프로덕션: 고사양, 멀티 풀)
+# =============================================
+cluster_name = "scp-gitops-prd-cluster"
+k8s_version  = "1.28"
+
+node_pools = [
+  # 애플리케이션 워크로드 풀 (주 워크로드)
+  {
+    name           = "app-pool"
+    node_count     = 6
+    node_spec      = "s1v16m64" # 16 vCPU, 64GB RAM
+    os_type        = "Ubuntu 22.04"
+    disk_size      = 200
+    disk_type      = "SSD"
+    auto_scale     = true
+    min_node_count = 4
+    max_node_count = 15
+    labels = {
+      "role"       = "app"
+      "env"        = "prod"
+      "node-class" = "standard"
+    }
+  },
+  # 인프라 서비스 풀 (모니터링, 로깅, 보안)
+  {
+    name           = "infra-pool"
+    node_count     = 3
+    node_spec      = "s1v8m32" # 8 vCPU, 32GB RAM
+    os_type        = "Ubuntu 22.04"
+    disk_size      = 200
+    disk_type      = "SSD"
+    auto_scale     = false
+    min_node_count = 3
+    max_node_count = 3
+    labels = {
+      "role"       = "infra"
+      "env"        = "prod"
+      "node-class" = "dedicated"
+    }
+    taints = [
+      {
+        key    = "dedicated"
+        value  = "infra"
+        effect = "NoSchedule"
+      }
+    ]
+  },
+  # GPU/고연산 워크로드 풀 (AI/ML 워크로드, 선택적)
+  {
+    name           = "compute-pool"
+    node_count     = 2
+    node_spec      = "s1v16m64" # 고연산 CPU 전용
+    os_type        = "Ubuntu 22.04"
+    disk_size      = 200
+    disk_type      = "SSD"
+    auto_scale     = true
+    min_node_count = 0
+    max_node_count = 5
+    labels = {
+      "role"       = "compute"
+      "env"        = "prod"
+      "node-class" = "high-compute"
+    }
+    taints = [
+      {
+        key    = "dedicated"
+        value  = "compute"
+        effect = "NoSchedule"
+      }
+    ]
+  }
+]
+
+# =============================================
+# 데이터베이스 설정 (프로덕션: 고사양, HA)
+# =============================================
+db_spec         = "db1v8m32" # 8 vCPU, 32GB RAM
+db_storage_size = 500             # 500GB SSD
+
+# 프로덕션 삭제 방지 활성화
+enable_deletion_protection = true

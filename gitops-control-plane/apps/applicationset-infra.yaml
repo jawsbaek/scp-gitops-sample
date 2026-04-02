@@ -1,0 +1,81 @@
+# 인프라 리소스 ApplicationSet
+# environments/*/infra/ 디렉토리를 스캔하여 환경별 인프라 Application 자동 생성
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: infra-applicationset
+  namespace: argocd
+  labels:
+    team: platform
+    environment: management
+  annotations:
+    scp.skcc.com/description: "환경별 인프라 리소스 자동 배포 ApplicationSet"
+spec:
+  # ApplicationSet 컨트롤러 설정
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+
+  generators:
+    # Git Generator: environments/*/infra/ 디렉토리 구조 기반
+    - git:
+        repoURL: https://git.example.com/platform/scp-gitops-gemini.git
+        revision: HEAD
+        directories:
+          - path: "environments/*/infra"
+
+  template:
+    metadata:
+      # Application 이름: {환경}-infra 형식
+      name: "{{.path.basename}}-infra"
+      namespace: argocd
+      labels:
+        team: platform
+        environment: "{{.path.basename}}"
+        component: infra
+        app.kubernetes.io/managed-by: argocd-applicationset
+      annotations:
+        scp.skcc.com/environment: "{{.path.basename}}"
+        scp.skcc.com/component: "infra"
+        # 동기화 순서: 인프라가 가장 먼저 (wave -5)
+        argocd.argoproj.io/sync-wave: "-5"
+    spec:
+      project: infra
+      source:
+        repoURL: https://git.example.com/platform/scp-gitops-gemini.git
+        targetRevision: HEAD
+        path: "{{.path.path}}"
+        # Kustomize 오버레이 사용
+        kustomize: {}
+
+      destination:
+        # 환경별 클러스터 자동 선택
+        server: "https://ske-{{.path.basename}}.service.example.internal:6443"
+        namespace: "infra-system"
+
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+          allowEmpty: false
+        syncOptions:
+          - CreateNamespace=true
+          - PrunePropagationPolicy=foreground
+          - ServerSideApply=true
+        retry:
+          limit: 3
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 5m
+
+      # 상태 무시 규칙
+      ignoreDifferences:
+        - group: ""
+          kind: ConfigMap
+          jsonPointers:
+            - /data
+          name: kube-root-ca.crt
+
+  # ApplicationSet 자체 동기화 정책
+  syncPolicy:
+    preserveResourcesOnDeletion: false

@@ -1,0 +1,88 @@
+# Istio Ambient Mesh ztunnel 통신 허용
+# ztunnel은 노드 레벨에서 동작하며 HBONE(HTTP/2 기반 터널) 포트 사용
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-istio-ambient
+  namespace: dev-apps
+  labels:
+    managed-by: scp-gitops
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        # HBONE 터널 포트 (Ambient Mesh)
+        - port: 15008
+          protocol: TCP
+        # ztunnel 상태 포트
+        - port: 15020
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-istio-ambient
+  namespace: staging-apps
+  labels:
+    managed-by: scp-gitops
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        - port: 15008
+          protocol: TCP
+        - port: 15020
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-istio-ambient
+  namespace: prod-apps
+  labels:
+    managed-by: scp-gitops
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        - port: 15008
+          protocol: TCP
+        - port: 15020
+          protocol: TCP

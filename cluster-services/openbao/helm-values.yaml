@@ -1,0 +1,418 @@
+# OpenBao HA Helm Values
+# SCP 환경 고가용성 OpenBao 클러스터 설정
+# openbao/openbao 차트 v0.9.x 기준
+#
+# 아키텍처:
+# - HA 3노드 Raft 클러스터 (KR-1 기본 배포)
+# - KR-2 DR 스탠바이 (추후 활성화)
+# - TLS 종단간 암호화 (cert-manager 관리)
+# - SCP KMS 자동 언실(Auto-Unseal)
+# - Prometheus 텔레메트리 수집
+#
+# 의존성:
+#   - cert-manager (TLS 인증서 발급)
+#   - SCP Block Storage (PVC)
+#   - SCP KMS (자동 언실)
+#
+# 다이어그램:
+# ```mermaid
+# graph TD
+#   subgraph KR-1["KR-1 리전 (Primary)"]
+#     subgraph openbao-ns["openbao 네임스페이스"]
+#       B1[openbao-0<br/>Active] -- Raft --> B2[openbao-1<br/>Standby]
+#       B1 -- Raft --> B3[openbao-2<br/>Standby]
+#     end
+#     KMS[SCP KMS<br/>자동 언실] --> B1
+#   end
+#   subgraph KR-2["KR-2 리전 (DR)"]
+#     DR[openbao DR<br/>추후 활성화]
+#   end
+#   B1 -- 스냅샷 복제 --> DR
+#   ESO[External Secrets Operator] --> B1
+#   APP[워크로드 파드] --> B1
+# ```
+
+# ============================================================
+# 글로벌 설정
+# ============================================================
+global:
+  enabled: true
+  # TLS 활성화 (내부 통신 보안 강화)
+  tlsDisable: false
+  # 이미지 pull 정책 (내부 Harbor 레지스트리 사용)
+  imagePullSecrets: []
+
+# ============================================================
+# OpenBao 서버 설정
+# ============================================================
+server:
+  # ----------------------------------------------------------------
+  # 이미지: registry.example.com에서만 허용 (CLAUDE.md 보안 정책)
+  # ----------------------------------------------------------------
+  image:
+    repository: registry.example.com/openbao/openbao
+    tag: "2.2.0"
+    pullPolicy: IfNotPresent
+
+  # ----------------------------------------------------------------
+  # 파드 보안 컨텍스트 (CLAUDE.md 필수 요구사항)
+  # ----------------------------------------------------------------
+  # 참고: OpenBao 서버는 /vault/data에 쓰기가 필요하므로
+  # readOnlyRootFilesystem은 server.volumes/volumeMounts로 처리
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 100
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 100
+    runAsGroup: 1000
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: RuntimeDefault
+
+  # ----------------------------------------------------------------
+  # HA 모드: 3노드 Raft 클러스터
+  # ----------------------------------------------------------------
+  ha:
+    enabled: true
+    replicas: 3
+
+    # Raft 통합 스토리지 (외부 etcd/Consul 불필요)
+    raft:
+      enabled: true
+      setNodeId: true
+
+      config: |
+        # OpenBao 서버 기본 설정
+        ui = true
+
+        # TCP 리스너 (TLS 활성화)
+        listener "tcp" {
+          tls_disable = 0
+          address     = "[::]:8200"
+          cluster_address = "[::]:8201"
+
+          # TLS 인증서 (cert-manager 자동 발급)
+          tls_cert_file    = "/bao/userconfig/openbao-server-tls/tls.crt"
+          tls_key_file     = "/bao/userconfig/openbao-server-tls/tls.key"
+          tls_ca_cert_file = "/bao/userconfig/openbao-server-tls/ca.crt"
+
+          # Prometheus 텔레메트리 엔드포인트 (인증 필요)
+          telemetry {
+            unauthenticated_metrics_access = false
+          }
+        }
+
+        # Raft 스토리지 엔진
+        storage "raft" {
+          path = "/bao/data"
+
+          # 클러스터 내 자동 노드 검색 (K8s API 활용)
+          retry_join {
+            auto_join             = "provider=k8s namespace=openbao label_selector=\"app.kubernetes.io/name=openbao,component=server\""
+            auto_join_scheme      = "https"
+            leader_tls_servername = "openbao.openbao.svc.cluster.local"
+            leader_ca_cert_file   = "/bao/userconfig/openbao-server-tls/ca.crt"
+            leader_client_cert_file = "/bao/userconfig/openbao-server-tls/tls.crt"
+            leader_client_key_file  = "/bao/userconfig/openbao-server-tls/tls.key"
+          }
+
+          # 스냅샷 보존 개수 (운영 환경)
+          snapshot_threshold    = 8192
+          trailing_logs         = 10000
+          performance_multiplier = 1
+        }
+
+        # SCP KMS 자동 언실 (초기화 후 재시작 자동 복구)
+        # KR-1 KMS 엔드포인트 사용 (데이터 주권 정책)
+        seal "awskms" {
+          region     = "kr-west1"
+          kms_key_id = "scp-openbao-unseal-key"
+          endpoint   = "https://kms.service.example.internal"
+        }
+
+        # Kubernetes 서비스 등록 (헬스체크 연동)
+        service_registration "kubernetes" {}
+
+        # Prometheus 텔레메트리
+        telemetry {
+          prometheus_retention_time = "30s"
+          disable_hostname          = true
+          add_lease_metrics_namespace = true
+        }
+
+        # 클러스터 주소 (파드 IP 동적 주입)
+        api_addr     = "https://$(POD_IP):8200"
+        cluster_addr = "https://$(POD_IP):8201"
+        cluster_name = "scp-openbao-kr1"
+
+        # 감사 로그 활성화 (파일 기반)
+        # 실제 감사 로그는 초기화 후 CLI/API로 활성화:
+        # bao audit enable file file_path=/bao/audit/audit.log
+
+  # ----------------------------------------------------------------
+  # 리소스 설정
+  # ----------------------------------------------------------------
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 250m
+    limits:
+      memory: 2Gi
+      cpu: "2"
+
+  # ----------------------------------------------------------------
+  # 영구 스토리지 (Raft 데이터)
+  # ----------------------------------------------------------------
+  dataStorage:
+    enabled: true
+    size: 50Gi
+    storageClass: scp-block-storage-retain
+    accessMode: ReadWriteOnce
+    labels:
+      team: platform
+      component: openbao
+
+  # 감사 로그 전용 스토리지
+  auditStorage:
+    enabled: true
+    size: 10Gi
+    storageClass: scp-block-storage-retain
+    accessMode: ReadWriteOnce
+
+  # ----------------------------------------------------------------
+  # 추가 볼륨: TLS 인증서 마운트
+  # readOnlyRootFilesystem=true이므로 쓰기 가능한 디렉토리 명시적 마운트
+  # ----------------------------------------------------------------
+  extraVolumes:
+    - type: secret
+      name: openbao-server-tls
+    # /tmp 디렉토리 (readOnlyRootFilesystem 대응)
+    - type: emptyDir
+      name: tmp
+    # /bao/config 디렉토리 (설정 파일 쓰기)
+    - type: emptyDir
+      name: config-dir
+
+  extraVolumeMounts:
+    - name: tmp
+      mountPath: /tmp
+    - name: config-dir
+      mountPath: /bao/config
+
+  # ----------------------------------------------------------------
+  # 환경 변수
+  # ----------------------------------------------------------------
+  extraEnvironmentVars:
+    BAO_CACERT: /bao/userconfig/openbao-server-tls/ca.crt
+    BAO_TLSCERT: /bao/userconfig/openbao-server-tls/tls.crt
+    BAO_TLSKEY: /bao/userconfig/openbao-server-tls/tls.key
+    # Raft 성능 튜닝
+    BAO_RAFT_AUTOPILOT_ENABLED: "true"
+
+  # ----------------------------------------------------------------
+  # 서비스 어카운트
+  # ----------------------------------------------------------------
+  serviceAccount:
+    create: true
+    name: openbao
+    annotations:
+      # SCP IAM 역할 바인딩 (KMS 자동 언실용)
+      scp.skcc.com/iam-role: "arn:scp:iam::platform:role/openbao-unseal-role"
+
+  # ----------------------------------------------------------------
+  # 헬스 체크
+  # ----------------------------------------------------------------
+  readinessProbe:
+    enabled: true
+    # standbyok=true: 스탠바이 노드도 준비 상태로 간주
+    path: "/v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204"
+    port: 8200
+    scheme: HTTPS
+    failureThreshold: 2
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    successThreshold: 1
+    timeoutSeconds: 3
+
+  livenessProbe:
+    enabled: true
+    path: "/v1/sys/health?standbyok=true"
+    port: 8200
+    scheme: HTTPS
+    failureThreshold: 2
+    initialDelaySeconds: 60
+    periodSeconds: 5
+    successThreshold: 1
+    timeoutSeconds: 3
+
+  # ----------------------------------------------------------------
+  # 파드 분산 배치 (고가용성)
+  # ----------------------------------------------------------------
+  affinity: |
+    podAntiAffinity:
+      # 동일 노드에 복수 OpenBao 파드 배포 금지 (강제)
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: openbao
+              component: server
+          topologyKey: kubernetes.io/hostname
+      # 가급적 가용 영역 분산 배치 (선호)
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: openbao
+                component: server
+            topologyKey: topology.kubernetes.io/zone
+
+  # ----------------------------------------------------------------
+  # 노드 선택 (KR-1 리전 명시적 배포)
+  # ----------------------------------------------------------------
+  nodeSelector:
+    scp.skcc.com/region: kr-west1
+
+  # ----------------------------------------------------------------
+  # 인그레스 (Istio Gateway 활용)
+  # ----------------------------------------------------------------
+  ingress:
+    enabled: true
+    ingressClassName: istio
+    annotations:
+      cert-manager.io/cluster-issuer: scp-internal-issuer
+      scp.skcc.com/ingress-type: internal
+    labels:
+      team: platform
+    hosts:
+      - host: vault.example.com
+        paths:
+          - /
+    tls:
+      - secretName: openbao-ingress-tls
+        hosts:
+          - vault.example.com
+
+  # ----------------------------------------------------------------
+  # Prometheus ServiceMonitor
+  # ----------------------------------------------------------------
+  serviceMonitor:
+    enabled: true
+    namespace: monitoring
+    interval: 30s
+    scrapeTimeout: 10s
+    tlsConfig:
+      insecureSkipVerify: false
+      caFile: /etc/prometheus/secrets/openbao-server-tls/ca.crt
+
+  # ----------------------------------------------------------------
+  # 추가 라벨 / 어노테이션
+  # ----------------------------------------------------------------
+  extraLabels:
+    team: platform
+    component: openbao
+    scp.skcc.com/region: kr-1
+
+  annotations:
+    scp.skcc.com/description: "OpenBao HA 시크릿 관리 클러스터"
+
+  # ----------------------------------------------------------------
+  # 토폴로지 스프레드 (K8s 1.24+)
+  # ----------------------------------------------------------------
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: openbao
+          component: server
+
+# ============================================================
+# Agent Injector 설정 (사이드카 주입)
+# ============================================================
+injector:
+  enabled: true
+
+  # 이미지 (registry.example.com에서만)
+  image:
+    repository: registry.example.com/openbao/openbao-k8s
+    tag: "2.2.0"
+    pullPolicy: IfNotPresent
+
+  agentImage:
+    repository: registry.example.com/openbao/openbao
+    tag: "2.2.0"
+
+  # 인젝터 파드 보안 컨텍스트
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 100
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+
+  # 리소스 설정
+  resources:
+    requests:
+      memory: 50Mi
+      cpu: 50m
+    limits:
+      memory: 256Mi
+      cpu: 250m
+
+  # 웹훅: openbao-injection=enabled 레이블 네임스페이스만 대상
+  webhook:
+    namespaceSelector:
+      matchLabels:
+        openbao-injection: enabled
+    failurePolicy: Ignore
+
+  # 어피니티 (Active 노드와 함께 배포)
+  affinity: |
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          preference:
+            matchExpressions:
+              - key: scp.skcc.com/region
+                operator: In
+                values:
+                  - kr-west1
+
+  extraLabels:
+    team: platform
+    component: openbao-injector
+
+# ============================================================
+# OpenBao UI 설정
+# ============================================================
+ui:
+  enabled: true
+  serviceType: ClusterIP
+  externalPort: 8200
+  publishNotReadyAddresses: true
+
+# ============================================================
+# CSI 드라이버 (옵션 - Secrets Store CSI Driver 연동)
+# ============================================================
+csi:
+  enabled: false
+  # 추후 Secrets Store CSI Driver 도입 시 활성화
+
+# ============================================================
+# 서버 StatefulSet PodDisruptionBudget
+# ============================================================
+# PDB는 별도 매니페스트로 관리 (kustomize overlay에서 적용)

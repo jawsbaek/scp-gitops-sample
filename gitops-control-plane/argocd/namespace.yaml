@@ -1,0 +1,18 @@
+# Argo CD 네임스페이스 정의
+# SCP 클러스터에 Argo CD를 설치하기 위한 네임스페이스
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argocd
+  labels:
+    # 필수 레이블: 팀, 환경, 앱 식별
+    app.kubernetes.io/part-of: argocd
+    team: platform
+    environment: management
+    # Istio 사이드카 주입 활성화
+    istio-injection: enabled
+  annotations:
+    # SCP 프로젝트 메타데이터
+    scp.skcc.com/project: "scp-gitops"
+    scp.skcc.com/managed-by: "platform-team"
+    scp.skcc.com/region: "kr-central-1"

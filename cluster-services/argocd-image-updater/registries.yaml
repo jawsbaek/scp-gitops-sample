@@ -1,0 +1,55 @@
+# ArgoCD Image Updater 레지스트리 설정
+# registry.example.com 전용 — 외부 레지스트리 접근 금지
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-image-updater-config
+  namespace: argocd
+  labels:
+    managed-by: scp-gitops
+data:
+  # registry.example.com 레지스트리 설정
+  registries.conf: |
+    registries:
+      - name: SCP Harbor
+        api_url: https://registry.example.com
+        prefix: registry.example.com
+        insecure: false
+        # TODO: harbor 접근 자격증명 Secret 이름 확인
+        credentials: secret:argocd/argocd-harbor-credentials#token
+        default: true
+  # 이미지 업데이트 전략 (ArgoCD Application 어노테이션으로 설정)
+  # dev:     argocd-image-updater.argoproj.io/image-list: app=registry.example.com/sample/app:~1.0
+  # staging: argocd-image-updater.argoproj.io/image-list: app=registry.example.com/sample/app:^1.0
+  # prod:    수동 업데이트 (Image Updater 미적용)
+  update-strategy.conf: |
+    # dev: 패치 버전 자동 업데이트 (~1.0 = 1.0.x)
+    # staging: 마이너 버전 자동 업데이트 (^1.0 = 1.x.x)
+    # prod: 수동 승인 후 이미지 태그 직접 변경
+---
+# harbor 접근 자격증명 — External Secrets Operator가 Vault에서 주입
+# Secret 직접 커밋 금지: 실제 token은 OpenBao scp/platform/harbor-robot-token에서 관리
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: argocd-harbor-credentials
+  namespace: argocd
+  labels:
+    managed-by: scp-gitops
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: openbao-cluster
+    kind: ClusterSecretStore
+  target:
+    name: argocd-harbor-credentials
+    creationPolicy: Owner
+    template:
+      type: Opaque
+      data:
+        token: "{{ .harbor_robot_token }}"
+  data:
+    - secretKey: harbor_robot_token
+      remoteRef:
+        key: scp/platform/harbor-robot-token
+        property: token

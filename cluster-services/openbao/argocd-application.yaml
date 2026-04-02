@@ -1,0 +1,221 @@
+# OpenBao ArgoCD Applications
+# dev / staging / prod 환경별 독립 배포
+#
+# 배포 전략:
+#   - dev:     자동 동기화 + 자동 치유
+#   - staging: 자동 동기화 + 자동 치유 (변경 알림)
+#   - prod:    수동 승인 후 동기화 (sync-wave 우선)
+#
+# 참고: 이 파일은 관리 클러스터(허브)의 ArgoCD에 적용됩니다.
+#       스포크 클러스터(dev/staging/prod)에 OpenBao를 배포합니다.
+
+---
+# ============================================================
+# [DEV] OpenBao Application
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: openbao-dev
+  namespace: argocd
+  labels:
+    team: platform
+    component: openbao
+    environment: dev
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    scp.skcc.com/description: "Dev 환경 OpenBao HA 시크릿 관리 클러스터"
+    scp.skcc.com/region: kr-west1
+    # 시크릿 관리 서비스는 인프라보다 먼저, 앱보다 나중에 배포
+    argocd.argoproj.io/sync-wave: "-5"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+
+  sources:
+    # OCI 차트 (SCP 내부 미러) + Git values 파일 (multi-source 패턴)
+    - repoURL: oci://OCI_HELM_REGISTRY/platform/helm
+      chart: openbao
+      targetRevision: "0.9.0"
+      helm:
+        releaseName: openbao
+        valueFiles:
+          - $values/cluster-services/openbao/helm-values.yaml
+          - $values/cluster-services/openbao/helm-values-dev.yaml
+    # Git 저장소 (values 파일 참조용)
+    - repoURL: https://git.example.com/platform/scp-gitops.git
+      targetRevision: HEAD
+      ref: values
+
+  destination:
+    # Dev 스포크 클러스터
+    server: https://k8s-api.example.com:6443
+    namespace: openbao
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+
+  # Helm이 관리하는 값 무시 (ArgoCD diff 노이즈 제거)
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      jsonPointers:
+        - /webhooks/0/clientConfig/caBundle
+    - group: ""
+      kind: Secret
+      jsonPointers:
+        - /data
+
+---
+# ============================================================
+# [STAGING] OpenBao Application
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: openbao-staging
+  namespace: argocd
+  labels:
+    team: platform
+    component: openbao
+    environment: staging
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    scp.skcc.com/description: "Staging 환경 OpenBao HA 시크릿 관리 클러스터"
+    scp.skcc.com/region: kr-west1
+    argocd.argoproj.io/sync-wave: "-5"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+
+  sources:
+    - repoURL: oci://OCI_HELM_REGISTRY/platform/helm
+      chart: openbao
+      targetRevision: "0.9.0"
+      helm:
+        releaseName: openbao
+        valueFiles:
+          - $values/cluster-services/openbao/helm-values.yaml
+          - $values/cluster-services/openbao/helm-values-staging.yaml
+    - repoURL: https://git.example.com/platform/scp-gitops.git
+      targetRevision: HEAD
+      ref: values
+
+  destination:
+    server: https://k8s-api.example.com:6443
+    namespace: openbao
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      jsonPointers:
+        - /webhooks/0/clientConfig/caBundle
+    - group: ""
+      kind: Secret
+      jsonPointers:
+        - /data
+
+---
+# ============================================================
+# [PROD] OpenBao Application
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: openbao-prod
+  namespace: argocd
+  labels:
+    team: platform
+    component: openbao
+    environment: prod
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    scp.skcc.com/description: "Prod 환경 OpenBao HA 시크릿 관리 클러스터 (KR-1 Primary)"
+    scp.skcc.com/region: kr-west1
+    # prod는 수동 동기화 — sync-wave 우선 확보
+    argocd.argoproj.io/sync-wave: "-5"
+    # 변경 전 알림 (Slack/Jira 연동)
+    notifications.argoproj.io/subscribe.on-sync-running.slack: platform-ops
+    notifications.argoproj.io/subscribe.on-sync-failed.slack: platform-alerts
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+
+  sources:
+    - repoURL: oci://OCI_HELM_REGISTRY/platform/helm
+      chart: openbao
+      targetRevision: "0.9.0"
+      helm:
+        releaseName: openbao
+        valueFiles:
+          - $values/cluster-services/openbao/helm-values.yaml
+          - $values/cluster-services/openbao/helm-values-prod.yaml
+    - repoURL: https://git.example.com/platform/scp-gitops.git
+      targetRevision: HEAD
+      ref: values
+
+  destination:
+    server: https://k8s-api.example.com:6443
+    namespace: openbao
+
+  syncPolicy:
+    # Prod: 자동 동기화 비활성화 (automated 키 제거 = 수동 승인 필수)
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - ServerSideApply=true
+      # Prod: 삭제 방지
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 10m
+
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      jsonPointers:
+        - /webhooks/0/clientConfig/caBundle
+    - group: ""
+      kind: Secret
+      jsonPointers:
+        - /data
+    # HPA가 관리하는 레플리카 수 무시
+    - group: apps
+      kind: StatefulSet
+      jsonPointers:
+        - /spec/replicas

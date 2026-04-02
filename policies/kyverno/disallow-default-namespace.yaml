@@ -1,0 +1,49 @@
+# default 네임스페이스 사용 금지
+# 모든 워크로드는 명시적 네임스페이스에 배포해야 함
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-default-namespace
+  annotations:
+    policies.kyverno.io/title: default 네임스페이스 사용 금지
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      default 네임스페이스에 Pod, Deployment 등을 배포하는 것을 금지합니다.
+      모든 워크로드는 명시적으로 지정된 네임스페이스에 배포해야 합니다.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: disallow-default-namespace
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+                - Deployment
+                - StatefulSet
+                - DaemonSet
+                - Job
+                - CronJob
+      validate:
+        message: "default 네임스페이스 사용이 금지되어 있습니다. 명시적 네임스페이스를 지정하세요."
+        pattern:
+          metadata:
+            namespace: "?*"
+    - name: require-non-default-namespace
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+                - Deployment
+                - StatefulSet
+                - DaemonSet
+                - Job
+                - CronJob
+              namespaces:
+                - default
+      validate:
+        message: "default 네임스페이스에는 워크로드를 배포할 수 없습니다."
+        deny: {}

@@ -1,0 +1,191 @@
+# Kyverno 정책: 필수 레이블 강제
+# 모든 워크로드에 app, team, environment 레이블 요구
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-scp-labels
+  annotations:
+    policies.kyverno.io/title: "SCP 필수 레이블 강제"
+    policies.kyverno.io/category: "레이블 관리"
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: "Pod, Deployment, StatefulSet, DaemonSet"
+    policies.kyverno.io/description: >-
+      SCP 모든 워크로드에 app, team, environment 레이블이 필수입니다.
+      이 레이블은 비용 추적, 모니터링, 알림 라우팅에 사용됩니다.
+    scp.skcc.com/policy-version: "v1.0.0"
+    scp.skcc.com/policy-owner: "platform-team"
+spec:
+  # 정책 실패 시 동작: enforce(차단) 또는 audit(감사)
+  validationFailureAction: enforce
+
+  # 백그라운드 스캔 활성화 (기존 리소스 검사)
+  background: true
+
+  rules:
+    # ============================================================
+    # 규칙 1: Deployment/StatefulSet/DaemonSet 필수 레이블
+    # ============================================================
+    - name: check-workload-labels
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - DaemonSet
+                - Job
+              namespaceSelector:
+                matchExpressions:
+                  - key: kubernetes.io/metadata.name
+                    operator: NotIn
+                    values:
+                      - kube-system
+                      - kube-public
+                      - kube-node-lease
+                      - argocd
+                      - cert-manager
+      validate:
+        message: >-
+          [SCP-LBL-001] 필수 레이블 누락: 모든 워크로드에 다음 레이블이 필요합니다:
+          app (애플리케이션 이름), team (담당 팀), environment (환경: dev/staging/prod)
+        pattern:
+          metadata:
+            labels:
+              app: "?*"          # 비어있지 않은 문자열
+              team: "?*"
+              environment: "?*"
+
+    # ============================================================
+    # 규칙 2: environment 레이블 허용값 검증
+    # ============================================================
+    - name: validate-environment-label
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - DaemonSet
+              namespaceSelector:
+                matchExpressions:
+                  - key: kubernetes.io/metadata.name
+                    operator: NotIn
+                    values:
+                      - kube-system
+                      - kube-public
+                      - argocd
+      validate:
+        message: >-
+          [SCP-LBL-002] 잘못된 environment 레이블 값. 허용된 값:
+          dev, staging, prod, management, test
+        pattern:
+          metadata:
+            labels:
+              environment: "dev | staging | prod | management | test"
+
+    # ============================================================
+    # 규칙 3: 파드 템플릿 레이블 일관성
+    # ============================================================
+    - name: check-pod-template-labels
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - DaemonSet
+      validate:
+        message: >-
+          [SCP-LBL-003] 파드 템플릿에 필수 레이블이 누락되었습니다.
+          spec.template.metadata.labels에 app, team, environment가 필요합니다.
+        pattern:
+          spec:
+            template:
+              metadata:
+                labels:
+                  app: "?*"
+                  team: "?*"
+                  environment: "?*"
+
+    # ============================================================
+    # 규칙 4: SCP 비용 센터 레이블 (운영 환경)
+    # ============================================================
+    - name: require-cost-center-label-prod
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+              namespaceSelector:
+                matchLabels:
+                  environment: production
+      validate:
+        message: >-
+          [SCP-LBL-004] 운영 환경 비용 센터 레이블 누락.
+          'scp.skcc.com/cost-center' 레이블이 필요합니다.
+        pattern:
+          metadata:
+            labels:
+              scp.skcc.com/cost-center: "?*"
+
+    # ============================================================
+    # 규칙 5: 버전 레이블 권장 (경고)
+    # ============================================================
+    - name: recommend-version-label
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+      validate:
+        message: >-
+          [SCP-LBL-005] 경고: 'version' 레이블 추가를 권장합니다.
+          이 레이블은 카나리 배포 및 트래픽 분할에 사용됩니다.
+        # audit 모드에서만 경고 (차단하지 않음)
+        failureAction: audit
+        pattern:
+          metadata:
+            labels:
+              version: "?*"
+
+---
+# 네임스페이스 레이블 정책
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-namespace-labels
+  annotations:
+    policies.kyverno.io/title: "네임스페이스 필수 레이블"
+    policies.kyverno.io/category: "레이블 관리"
+    policies.kyverno.io/severity: medium
+    scp.skcc.com/policy-version: "v1.0.0"
+spec:
+  validationFailureAction: enforce
+  background: true
+
+  rules:
+    - name: check-namespace-labels
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      exclude:
+        any:
+          - resources:
+              names:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+      validate:
+        message: >-
+          [SCP-LBL-006] 네임스페이스 필수 레이블 누락.
+          team, environment 레이블이 필요합니다.
+        pattern:
+          metadata:
+            labels:
+              team: "?*"
+              environment: "?*"

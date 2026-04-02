@@ -1,0 +1,186 @@
+# Registry Mirror ArgoCD Applications
+# dev / staging / prod 환경별 독립 배포
+#
+# SCP Container Registry private endpoint 주입 방식:
+#   - source.kustomize.patches로 scp-registry-config ConfigMap의 endpoint 키를 환경별로 override
+#   - 엔드포인트 확인: SCP 콘솔 → Container Registry → 해당 레지스트리 → Private endpoint
+#
+# 배포 전략:
+#   - dev:     자동 동기화 + 자동 치유
+#   - staging: 자동 동기화 + 자동 치유 (변경 알림)
+#   - prod:    수동 승인 후 동기화
+
+---
+# ============================================================
+# [DEV] Registry Mirror Application
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: registry-mirror-dev
+  namespace: argocd
+  labels:
+    team: platform
+    component: registry-mirror
+    environment: dev
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    scp.skcc.com/description: "Dev 환경 SCP Container Registry 미러 + containerd 미러 데몬셋"
+    scp.skcc.com/region: kr-west1
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+
+  source:
+    repoURL: https://git.example.com/platform/scp-gitops.git
+    targetRevision: HEAD
+    path: cluster-services/registry-mirror
+    kustomize:
+      patches:
+        # Dev SCP Container Registry private endpoint 주입
+        # 값 확인: SCP 콘솔 → Container Registry → dev 레지스트리 → Private endpoint
+        - target:
+            kind: ConfigMap
+            name: scp-registry-config
+          patch: |
+            - op: replace
+              path: /data/endpoint
+              value: "REPLACE_WITH_DEV_SCR_PRIVATE_ENDPOINT"
+
+  destination:
+    server: https://k8s-api.example.com:6443
+    namespace: registry-mirror
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+
+---
+# ============================================================
+# [STAGING] Registry Mirror Application
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: registry-mirror-staging
+  namespace: argocd
+  labels:
+    team: platform
+    component: registry-mirror
+    environment: staging
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    scp.skcc.com/description: "Staging 환경 SCP Container Registry 미러 + containerd 미러 데몬셋"
+    scp.skcc.com/region: kr-west1
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+
+  source:
+    repoURL: https://git.example.com/platform/scp-gitops.git
+    targetRevision: HEAD
+    path: cluster-services/registry-mirror
+    kustomize:
+      patches:
+        # Staging SCP Container Registry private endpoint 주입
+        - target:
+            kind: ConfigMap
+            name: scp-registry-config
+          patch: |
+            - op: replace
+              path: /data/endpoint
+              value: "REPLACE_WITH_STAGING_SCR_PRIVATE_ENDPOINT"
+
+  destination:
+    server: https://k8s-api.example.com:6443
+    namespace: registry-mirror
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+
+---
+# ============================================================
+# [PROD] Registry Mirror Application
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: registry-mirror-prod
+  namespace: argocd
+  labels:
+    team: platform
+    component: registry-mirror
+    environment: prod
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    scp.skcc.com/description: "Prod 환경 SCP Container Registry 미러 + containerd 미러 데몬셋"
+    scp.skcc.com/region: kr-west1
+    argocd.argoproj.io/sync-wave: "0"
+    notifications.argoproj.io/subscribe.on-sync-running.slack: platform-ops
+    notifications.argoproj.io/subscribe.on-sync-failed.slack: platform-alerts
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+
+  source:
+    repoURL: https://git.example.com/platform/scp-gitops.git
+    targetRevision: HEAD
+    path: cluster-services/registry-mirror
+    kustomize:
+      patches:
+        # Prod SCP Container Registry private endpoint 주입
+        - target:
+            kind: ConfigMap
+            name: scp-registry-config
+          patch: |
+            - op: replace
+              path: /data/endpoint
+              value: "REPLACE_WITH_PROD_SCR_PRIVATE_ENDPOINT"
+
+  destination:
+    server: https://k8s-api.example.com:6443
+    namespace: registry-mirror
+
+  syncPolicy:
+    # Prod: 자동 동기화 비활성화 (수동 승인 필수)
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - ServerSideApply=true
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 10m

@@ -1,0 +1,82 @@
+# SCP GitOps RBAC ClusterRole 정의
+# platform-admin은 cluster-admin을 사용하므로 별도 ClusterRole 불필요
+---
+# 인프라 팀: dev/staging 전체 + prod 읽기+exec
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: scp-infra-team
+  labels:
+    managed-by: scp-gitops
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/exec", "pods/portforward"]
+    verbs: ["create"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+    verbs: ["create", "update", "patch", "delete"]
+---
+# dev 팀: dev-apps 네임스페이스 전체
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: scp-dev-team
+  namespace: dev-apps
+  labels:
+    managed-by: scp-gitops
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: ["*"]
+---
+# dev 팀: staging-apps 읽기 + 로그
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: scp-dev-team-readonly
+  namespace: staging-apps
+  labels:
+    managed-by: scp-gitops
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "configmaps", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "replicasets"]
+    verbs: ["get", "list", "watch"]
+---
+# prod-ops 팀: prod-apps 전체 운영
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: scp-prod-ops
+  namespace: prod-apps
+  labels:
+    managed-by: scp-gitops
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: ["*"]
+---
+# 모니터링 전용: 메트릭 읽기
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: scp-monitoring
+  labels:
+    managed-by: scp-gitops
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "nodes/metrics", "nodes/proxy", "services", "endpoints", "pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["extensions", "networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch"]
+  - nonResourceURLs: ["/metrics", "/metrics/cadvisor"]
+    verbs: ["get"]

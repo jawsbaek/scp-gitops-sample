@@ -1,0 +1,45 @@
+# Self-signed ClusterIssuer (초기 부트스트랩용)
+# 추후 SCP 내부 PKI 연동 시 cluster-issuer-scp.yaml로 교체
+---
+# 루트 Self-signed Issuer
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned-issuer
+  labels:
+    managed-by: scp-gitops
+spec:
+  selfSigned: {}
+---
+# SCP 내부 CA Certificate (Self-signed으로 부트스트랩)
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: scp-ca
+  namespace: cert-manager
+  labels:
+    managed-by: scp-gitops
+spec:
+  isCA: true
+  commonName: scp-internal-ca
+  secretName: scp-ca-secret
+  duration: 87600h  # 10년
+  renewBefore: 720h # 30일 전 갱신
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: selfsigned-issuer
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+# SCP 내부 CA 기반 ClusterIssuer
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: scp-ca-issuer
+  labels:
+    managed-by: scp-gitops
+spec:
+  ca:
+    secretName: scp-ca-secret

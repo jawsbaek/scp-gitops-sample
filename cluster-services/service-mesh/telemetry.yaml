@@ -1,0 +1,63 @@
+# Istio Telemetry API 설정
+# SigNoz(OTEL) 연동을 위한 분산 트레이싱 및 액세스 로그 설정
+# 참고: Jaeger/Zipkin 설정은 이 파일로 대체됨
+# Istio 1.29.x: telemetry.istio.io/v1 (GA)
+---
+# 전역 텔레메트리 설정 (istio-system 네임스페이스 = 전체 메시 적용)
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: signoz-telemetry
+  namespace: istio-system
+  labels:
+    team: platform
+    managed-by: gitops
+    scp.skcc.com/managed-by: gitops
+  annotations:
+    scp.skcc.com/description: "SigNoz OTLP 트레이싱 및 액세스 로그 설정"
+spec:
+  # ============================================================
+  # 분산 트레이싱 설정 (SigNoz OTLP)
+  # ============================================================
+  tracing:
+    - providers:
+        - name: otel-tracing  # istio-values.yaml의 extensionProviders 참조
+      # 샘플링 비율: 관리 클러스터 10% (운영 환경에서는 1% 권장)
+      randomSamplingPercentage: 10.0
+      # SCP 클러스터 메타데이터 태그 추가
+      customTags:
+        cluster_name:
+          literal:
+            value: "ske-management"
+        environment:
+          literal:
+            value: "management"
+        region:
+          literal:
+            value: "kr-west1"
+        # 요청 ID 전파 (헤더에서 추출)
+        x_request_id:
+          header:
+            name: x-request-id
+            defaultValue: ""
+
+  # ============================================================
+  # 액세스 로그 설정 (SigNoz OTLP ALS)
+  # ============================================================
+  accessLogging:
+    - providers:
+        - name: otel-accesslog  # istio-values.yaml의 extensionProviders 참조
+      disabled: false
+
+---
+# 프로덕션 환경용 낮은 샘플링 예시 (환경별 오버레이에서 사용)
+# apiVersion: telemetry.istio.io/v1
+# kind: Telemetry
+# metadata:
+#   name: signoz-telemetry-prod
+#   namespace: prod
+# spec:
+#   tracing:
+#     - providers:
+#         - name: otel-tracing
+#       randomSamplingPercentage: 1.0  # 운영 환경 1%

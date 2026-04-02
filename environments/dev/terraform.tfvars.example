@@ -1,0 +1,76 @@
+# 개발 환경 변수값 설정
+# 개발 환경의 실제 리소스 크기와 설정을 정의합니다.
+# 민감한 자격 증명(access_key, secret_key)은 이 파일에 포함하지 않습니다.
+# 자격 증명은 환경변수(SCP_TF_ACCESS_KEY, SCP_TF_SECRET_KEY)를 사용합니다.
+
+# =============================================
+# 공통 설정
+# =============================================
+region      = "KR-1"
+account_id  = "dev-project"
+environment = "dev"
+
+common_tags = {
+  Project     = "scp-gitops"
+  Environment = "dev"
+  Team        = "platform"
+  CostCenter  = "dev-infra"
+  ManagedBy   = "terraform"
+}
+
+# =============================================
+# VPC 설정 (개발 환경: 단일 AZ, 소규모)
+# =============================================
+vpc_name = "scp-gitops-dev-vpc"
+vpc_cidr = "10.10.0.0/16"
+
+public_subnets = [
+  {
+    name              = "dev-public-subnet-1"
+    cidr              = "10.10.1.0/24"
+    availability_zone = "KR-1a"
+  }
+]
+
+private_subnets = [
+  {
+    name              = "dev-private-subnet-1"
+    cidr              = "10.10.10.0/24"
+    availability_zone = "KR-1a"
+  },
+  {
+    name              = "dev-private-subnet-2"
+    cidr              = "10.10.11.0/24"
+    availability_zone = "KR-1a"
+  }
+]
+
+# =============================================
+# SKE 클러스터 설정 (개발: 소규모, 자동 스케일링)
+# =============================================
+cluster_name = "scp-gitops-dev-cluster"
+k8s_version  = "1.28"
+
+node_pools = [
+  {
+    name           = "default-pool"
+    node_count     = 2
+    node_spec      = "s1v4m16" # 4 vCPU, 16GB RAM
+    os_type        = "Ubuntu 22.04"
+    disk_size      = 100
+    disk_type      = "SSD"
+    auto_scale     = true
+    min_node_count = 1
+    max_node_count = 3
+    labels = {
+      "role" = "worker"
+      "env"  = "dev"
+    }
+  }
+]
+
+# =============================================
+# 데이터베이스 설정 (개발: 소규모 인스턴스)
+# =============================================
+db_spec         = "db1v2m8" # 2 vCPU, 8GB RAM
+db_storage_size = 50            # 개발 환경 소규모 스토리지

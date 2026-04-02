@@ -1,0 +1,49 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: itop-network-policy
+  namespace: itop
+  labels:
+    app.kubernetes.io/name: itop
+    team: platform
+    managed-by: gitops
+spec:
+  podSelector:
+    matchLabels:
+      app: itop
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # istio-system에서의 HTTP 트래픽 허용 (Istio 사이드카/게이트웨이)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        - protocol: TCP
+          port: 80
+  egress:
+    # MariaDB(MySQL) DB 접속 허용
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: itop
+      ports:
+        - protocol: TCP
+          port: 3306
+    # OpenBao 시크릿 접근 허용
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openbao
+      ports:
+        - protocol: TCP
+          port: 8200
+    # DNS 조회 허용
+    - to: []
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

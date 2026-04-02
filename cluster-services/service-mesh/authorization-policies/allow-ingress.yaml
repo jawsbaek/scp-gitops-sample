@@ -1,0 +1,14 @@
+# 인그레스 게이트웨이에서 앱으로의 트래픽 허용
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-ingress
+  namespace: prod-apps
+  labels:
+    managed-by: scp-gitops
+spec:
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            namespaces: ["istio-system"]

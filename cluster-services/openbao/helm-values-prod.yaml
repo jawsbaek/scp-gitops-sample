@@ -1,0 +1,48 @@
+# ==============================================================
+# OpenBao Helm Values — prod 환경 오버라이드
+# ==============================================================
+# 기본값: helm-values.yaml 참조
+# 전략: 3노드 HA, 전체 자원 확대, PDB 설정
+#
+# 네임스페이스: openbao (prod 클러스터)
+# 대상 클러스터: k8s-api.example.com
+# ==============================================================
+
+server:
+  ha:
+    replicas: 3
+
+  resources:
+    requests:
+      memory: 512Mi
+      cpu: 500m
+    limits:
+      memory: 2Gi
+      cpu: "2"
+
+  dataStorage:
+    size: 100Gi
+  auditStorage:
+    size: 20Gi
+
+  nodeSelector:
+    scp.skcc.com/region: kr-west1
+
+  ingress:
+    enabled: true
+    hosts:
+      - host: openbao.service.example.internal
+        paths:
+          - /
+    tls:
+      - secretName: openbao-ingress-tls-prod
+        hosts:
+          - openbao.service.example.internal
+
+  podDisruptionBudget:
+    maxUnavailable: 1
+
+injector:
+  enabled: true
+  # Prod: 인젝터 HA (2레플리카)
+  replicas: 2

@@ -1,0 +1,38 @@
+# NetworkPolicy: umami 네임스페이스 Egress 허용
+# umami → PostgreSQL(5432), OpenBao(8200), DNS(53) 허용
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-umami-egress
+  namespace: umami
+  labels:
+    environment: dev
+    team: platform
+    managed-by: gitops
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    # umami 네임스페이스 내부 PostgreSQL 통신 (CNPG Cluster)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: umami
+      ports:
+        - port: 5432
+          protocol: TCP
+    # OpenBao 시크릿 관리 통신
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openbao
+      ports:
+        - port: 8200
+          protocol: TCP
+    # DNS 해석
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

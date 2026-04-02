@@ -1,0 +1,43 @@
+# ==============================================================
+# OpenBao Helm Values — staging 환경 오버라이드
+# ==============================================================
+# 기본값: helm-values.yaml 참조
+# 전략: 3노드 HA, Prod 구성 사전 검증
+#
+# 네임스페이스: openbao (staging 클러스터)
+# 대상 클러스터: k8s-api.example.com
+# ==============================================================
+
+server:
+  ha:
+    replicas: 3
+
+  dataStorage:
+    size: 20Gi
+  auditStorage:
+    size: 5Gi
+
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 250m
+    limits:
+      memory: 1Gi
+      cpu: "1"
+
+  nodeSelector:
+    scp.skcc.com/region: kr-west1
+
+  ingress:
+    enabled: true
+    hosts:
+      - host: openbao.service.example.internal
+        paths:
+          - /
+    tls:
+      - secretName: openbao-ingress-tls-staging
+        hosts:
+          - openbao.service.example.internal
+
+injector:
+  enabled: true

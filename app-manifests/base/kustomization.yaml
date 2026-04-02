@@ -1,0 +1,40 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# 기본 메타데이터
+metadata:
+  name: sample-app-base
+
+# 리소스 목록 (명시적 나열 - glob 사용 금지)
+resources:
+  - deployment.yaml
+  - service.yaml
+  - hpa.yaml
+
+# 공통 레이블 (모든 리소스에 자동 추가)
+commonLabels:
+  app.kubernetes.io/part-of: scp-gitops-demo
+  app.kubernetes.io/managed-by: kustomize
+
+# 공통 어노테이션
+commonAnnotations:
+  managed-by: scp-gitops-automation
+  repository: scp-gitops-gemini
+
+# 네임스페이스 (overlays에서 재정의)
+namespace: default
+
+# 이미지 설정 (overlays에서 태그 재정의)
+images:
+  - name: registry.example.com/sample/app
+    newTag: "1.0.0"
+
+# ConfigMap 생성
+configMapGenerator:
+  - name: sample-app-config
+    literals:
+      - APP_ENV=base
+      - LOG_LEVEL=info
+      - SERVER_PORT=8080
+    options:
+      disableNameSuffixHash: true

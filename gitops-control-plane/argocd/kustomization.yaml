@@ -1,0 +1,64 @@
+# Argo CD 설치를 위한 Kustomize 오버레이 설정
+# 공식 Argo CD 매니페스트를 기반으로 SCP 환경에 맞게 커스터마이징
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: argocd
+
+# Argo CD 공식 설치 매니페스트 (HA 구성)
+resources:
+  - namespace.yaml
+  - http://git.example.com/platform/argo-cd/-/raw/v2.10.0/manifests/ha/install.yaml
+  - argocd-cm.yaml
+  - argocd-rbac-cm.yaml
+
+# 이미지 태그 고정 (SCP 내부 레지스트리 사용)
+images:
+  - name: quay.io/argoproj/argocd
+    newName: registry.example.com/argoproj/argocd
+    newTag: v2.10.0
+  - name: redis
+    newName: registry.example.com/library/redis
+    newTag: 7.0.14-alpine
+
+# 공통 레이블 추가
+commonLabels:
+  team: platform
+  environment: management
+  scp.skcc.com/managed-by: gitops
+
+# 공통 어노테이션 추가
+commonAnnotations:
+  scp.skcc.com/project: "scp-gitops"
+  scp.skcc.com/region: "kr-central-1"
+
+# 패치: Argo CD 서버 설정
+patches:
+  # ArgoCD 서버에 리소스 제한 적용
+  - target:
+      kind: Deployment
+      name: argocd-server
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 500m
+            memory: 512Mi
+          limits:
+            cpu: "2"
+            memory: 2Gi
+  # ArgoCD Application Controller 리소스 제한
+  - target:
+      kind: StatefulSet
+      name: argocd-application-controller
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: "1"
+            memory: 1Gi
+          limits:
+            cpu: "4"
+            memory: 4Gi

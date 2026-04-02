@@ -1,0 +1,110 @@
+# Argo CD 메인 ConfigMap
+# SCP 환경 연동 설정: Git 저장소, SSO, 클러스터 설정 등
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cm
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: argocd-cm
+    app.kubernetes.io/part-of: argocd
+data:
+  # Argo CD 서버 URL (SCP 도메인)
+  url: "https://argocd.example.com"
+
+  # Git 저장소 설정
+  repositories: |
+    - url: https://git.example.com/platform/scp-gitops-gemini.git
+      type: git
+      name: scp-gitops-main
+      passwordSecret:
+        name: argocd-repo-secret
+        key: password
+      usernameSecret:
+        name: argocd-repo-secret
+        key: username
+    - url: https://registry.example.com/chartrepo/platform
+      type: helm
+      name: scp-helm-registry
+      passwordSecret:
+        name: argocd-helm-secret
+        key: password
+      usernameSecret:
+        name: argocd-helm-secret
+        key: username
+
+  # SSO 설정 (SCP IAM 연동)
+  oidc.config: |
+    name: SCP IAM
+    issuer: https://service.example.internal/realms/scp
+    clientId: argocd
+    clientSecretFile: /etc/oidc/client-secret
+    requestedScopes:
+      - openid
+      - profile
+      - email
+      - groups
+    requestedIDTokenClaims:
+      groups:
+        essential: true
+
+  # 동시 재조정(reconciliation) 설정
+  application.instanceLabelKey: argocd.argoproj.io/app-name
+
+  # 리소스 커스터마이징: 건강 체크 추가 필드
+  resource.customizations: |
+    argoproj.io/Application:
+      health.lua: |
+        hs = {}
+        hs.status = "Progressing"
+        hs.message = ""
+        if obj.status ~= nil then
+          if obj.status.health ~= nil then
+            hs.status = obj.status.health.status
+            if obj.status.health.message ~= nil then
+              hs.message = obj.status.health.message
+            end
+          end
+        end
+        return hs
+
+  # 성능 튜닝: 재조정 주기 설정
+  timeout.reconciliation: 180s
+  timeout.hard.reconciliation: 0s
+
+  # Kustomize 버전 설정
+  kustomize.version.v4.4.0: v4.4.0
+
+  # Helm 버전 설정
+  helm.version: v3
+
+  # 자동 동기화 허용 (관리형 리소스 삭제 포함)
+  resource.exclusions: |
+    - apiGroups:
+        - cilium.io
+      kinds:
+        - CiliumIdentity
+      clusters:
+        - "*"
+
+  # 대시보드 배너 (SCP 환경 식별)
+  ui.bannercontent: "SCP GitOps 관리 콘솔 - SKC&C Sovereign Cloud Platform"
+  ui.bannerurl: "https://service.example.internal/gitops"
+  ui.bannerpermanent: "true"
+
+  # 메트릭 설정
+  statusbadge.enabled: "true"
+
+  # 알림 설정 (Slack 연동)
+  notifications.trigger.on-sync-failed: |
+    - when: app.status.operationState.phase in ['Error', 'Failed']
+      send: [app-sync-failed]
+  notifications.trigger.on-health-degraded: |
+    - when: app.status.health.status == 'Degraded'
+      send: [app-health-degraded]
+  notifications.subscriptions: |
+    - recipients:
+        - slack:platform-alerts
+      triggers:
+        - on-sync-failed
+        - on-health-degraded

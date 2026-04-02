@@ -1,0 +1,216 @@
+# =============================================================================
+# SCP GitOps Infrastructure - .gitignore
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Terraform
+# -----------------------------------------------------------------------------
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfstate.*.backup
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Terraform variable files (secrets 포함 가능)
+*.tfvars
+!*.tfvars.example
+!*.tfvars.example
+!*.tfvars.sample
+!environments/*.tfvars
+
+# Terraform plan output files
+*.tfplan
+tfplan
+
+# Terraform generated files
+.terraform.tfstate.lock.info
+
+# -----------------------------------------------------------------------------
+# Kubernetes / kubectl
+# -----------------------------------------------------------------------------
+kubeconfig
+kubeconfig.*
+.kubeconfig
+kube.config
+
+# -----------------------------------------------------------------------------
+# 인증서 및 키
+# -----------------------------------------------------------------------------
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# SSH keys
+id_rsa
+id_rsa.pub
+id_ed25519
+id_ed25519.pub
+
+# -----------------------------------------------------------------------------
+# IDE / 에디터
+# -----------------------------------------------------------------------------
+# VS Code
+.vscode/
+!.vscode/extensions.json
+!.vscode/settings.json.example
+
+# IntelliJ / JetBrains
+.idea/
+*.iml
+*.ipr
+*.iws
+out/
+
+# Vim
+*.swp
+*.swo
+*~
+.netrwhist
+
+# Emacs
+\#*\#
+.\#*
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+# -----------------------------------------------------------------------------
+# OS 생성 파일
+# -----------------------------------------------------------------------------
+# macOS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Linux
+*~
+
+# -----------------------------------------------------------------------------
+# 시크릿 및 자격 증명
+# -----------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# SCP 자격 증명
+.scpconf
+scp.conf
+credentials/
+secrets/
+
+# HashiCorp Vault
+vault-token
+.vault-token
+
+# AWS credentials (잘못 포함되지 않도록)
+.aws/
+
+# -----------------------------------------------------------------------------
+# CI/CD
+# -----------------------------------------------------------------------------
+# Argo CD
+argocd-secret.yaml
+
+# GitHub Actions 로컬 실행
+.act/
+
+# -----------------------------------------------------------------------------
+# 임시 파일 및 로그
+# -----------------------------------------------------------------------------
+*.log
+*.tmp
+*.temp
+tmp/
+temp/
+
+# Checkov output
+checkov-report*
+.checkov/
+
+# TFSec output
+tfsec-report*
+
+# TFLint
+.tflint.hcl.bak
+
+# conftest
+conftest-report*
+
+# OPA bundle build
+bundle.tar.gz
+
+# -----------------------------------------------------------------------------
+# Python (OPA/정책 관련 스크립트)
+# -----------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# -----------------------------------------------------------------------------
+# Node.js (일부 도구)
+# -----------------------------------------------------------------------------
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# -----------------------------------------------------------------------------
+# OMC (oh-my-claudecode) 내부 상태 파일
+# -----------------------------------------------------------------------------
+.omc/
+
+# -----------------------------------------------------------------------------
+# 생성된 문서
+# -----------------------------------------------------------------------------
+docs/_build/
+site/
+
+# -----------------------------------------------------------------------------
+# 보안 증적 (Security Evidence) - 원시 민감 파일
+# -----------------------------------------------------------------------------
+security-evidence/scans/*.json
+security-evidence/scans/*.xml
+security-evidence/scans/*.sarif
+security-evidence/scans/*.html
+security-evidence/scans/*.csv
+security-evidence/scans/*.txt
+security-evidence/compliance-evidence/*.pdf
+security-evidence/compliance-evidence/*.xlsx
+security-evidence/compliance-evidence/*.docx
+security-evidence/compliance-evidence/*.zip
+security-evidence/compliance-evidence/*.csv
+security-evidence/audit-logs/*.log
+security-evidence/audit-logs/*.gz
+security-evidence/audit-logs/*.zip
+
+# -----------------------------------------------------------------------------
+# OMC (oh-my-claudecode) 내부 상태 파일
+# -----------------------------------------------------------------------------
+.omc/

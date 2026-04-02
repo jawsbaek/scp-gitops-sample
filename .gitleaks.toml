@@ -1,0 +1,22 @@
+title = "scp-gitops-sample gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "scp-internal-domain"
+description = "SCP internal domain leaked"
+regex = '''[a-z0-9.-]+\.scp\.internal'''
+tags = ["scp", "domain"]
+
+[[rules]]
+id = "samsungsdscloud-domain"
+description = "SamsungSDS Cloud domain leaked"
+regex = '''[a-z0-9.-]+\.samsungsdscloud\.com'''
+tags = ["scp", "domain"]
+
+[[rules]]
+id = "scp-internal-ip"
+description = "SCP/partner internal IP leaked"
+regex = '''(49\.238\.|211\.233\.70\.|112\.106\.16\.)'''
+tags = ["scp", "ip"]

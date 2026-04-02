@@ -1,0 +1,46 @@
+# NetworkPolicy: langraph-agent 네임스페이스 Egress 허용
+# langraph-agent → PostgreSQL(5432), OpenBao(8200), SigNoz OTEL(4318), DNS(53) 허용
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-langraph-egress
+  namespace: langraph-agent
+  labels:
+    environment: dev
+    team: platform
+    managed-by: gitops
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    # langraph-agent 네임스페이스 내부 PostgreSQL 통신 (CNPG Cluster)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: langraph-agent
+      ports:
+        - port: 5432
+          protocol: TCP
+    # OpenBao 시크릿 관리 통신
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openbao
+      ports:
+        - port: 8200
+          protocol: TCP
+    # SigNoz OTEL Collector (분산 추적 / 텔레메트리)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: signoz
+      ports:
+        - port: 4318
+          protocol: TCP
+    # DNS 해석
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

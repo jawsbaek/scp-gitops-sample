@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: cnpg-system
+
+# CloudNativePG Operator Helm 차트 (OCI 레지스트리)
+# SCP 내부 Harbor 미러를 통해서만 배포 (외부 레지스트리 금지)
+helmCharts:
+  - name: cloudnative-pg
+    repo: oci://registry.example.com/chartrepo/cnpg
+    version: "0.27.1"
+    releaseName: cloudnative-pg
+    namespace: cnpg-system
+    valuesFile: helm-values.yaml
+
+resources:
+  - argocd-application.yaml

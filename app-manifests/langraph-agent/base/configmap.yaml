@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: langraph-agent-config
+  namespace: langraph-agent
+data:
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://signoz-otel-collector.signoz.svc.cluster.local:4318"
+  OTEL_SERVICE_NAME: "langraph-agent"
+  OTEL_TRACES_EXPORTER: "otlp"
+  OTEL_METRICS_EXPORTER: "otlp"
+  OTEL_LOGS_EXPORTER: "otlp"
+  DB_HOST: "langraph-agent-db-rw.langraph-agent.svc.cluster.local"
+  DB_PORT: "5432"
+  DB_NAME: "langraph_agent"
+  LOG_LEVEL: "INFO"
+  AGENT_MAX_ITERATIONS: "10"
+  AGENT_TIMEOUT_SECONDS: "300"

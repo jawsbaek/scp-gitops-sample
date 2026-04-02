@@ -1,0 +1,30 @@
+# hostPort 사용 금지
+# hostPort는 노드 포트를 직접 점유하여 보안 취약점 및 스케줄링 충돌 유발
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: restrict-host-ports
+  annotations:
+    policies.kyverno.io/title: hostPort 사용 금지
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      컨테이너에서 hostPort를 사용하는 것을 금지합니다.
+      hostPort는 노드 포트를 직접 점유하여 보안 위험과 스케줄링 제약을 야기합니다.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: restrict-host-ports
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      validate:
+        message: "hostPort 사용이 금지되어 있습니다. Service를 통해 포트를 노출하세요."
+        pattern:
+          spec:
+            containers:
+              - =(ports):
+                  - =(hostPort): 0

@@ -1,0 +1,17 @@
+# platform-admin: cluster-admin 바인딩
+# 대상: platform 팀 ServiceAccount 또는 그룹
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: scp-platform-admin
+  labels:
+    managed-by: scp-gitops
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  # TODO: 실제 플랫폼 팀 그룹/사용자로 교체
+  - kind: Group
+    name: platform-admin
+    apiGroup: rbac.authorization.k8s.io

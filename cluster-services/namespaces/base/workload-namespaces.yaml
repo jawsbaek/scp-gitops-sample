@@ -1,0 +1,91 @@
+# 워크로드 네임스페이스 정의 (dev / staging / prod)
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dev-apps
+  labels:
+    team: dev
+    environment: dev
+    managed-by: scp-gitops
+    istio.io/dataplane-mode: ambient
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: baseline
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: staging-apps
+  labels:
+    team: staging
+    environment: staging
+    managed-by: scp-gitops
+    istio.io/dataplane-mode: ambient
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: prod-apps
+  labels:
+    team: prod
+    environment: prod
+    managed-by: scp-gitops
+    istio.io/dataplane-mode: ambient
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: itop
+  labels:
+    environment: dev
+    team: platform
+    managed-by: gitops
+    openbao-injection: enabled
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: baseline
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: umami
+  labels:
+    environment: dev
+    team: platform
+    managed-by: gitops
+    openbao-injection: enabled
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: baseline
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: langraph-agent
+  labels:
+    environment: dev
+    team: platform
+    managed-by: gitops
+    openbao-injection: enabled
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: baseline
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cnpg-system
+  labels:
+    environment: dev
+    team: platform
+    managed-by: gitops
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: baseline

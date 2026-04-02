@@ -1,0 +1,64 @@
+# ArgoCD Helm values (prod — HA 설정)
+# dev/staging 공통 values를 상속하고 HA 관련만 오버라이드
+global:
+  image:
+    repository: registry.example.com/argoproj/argocd
+    tag: "v2.13.3"
+
+redis:
+  image:
+    repository: registry.example.com/redis/redis
+    tag: "7.2.4-alpine"
+
+# prod: Redis HA 활성화
+redis-ha:
+  enabled: true
+  image:
+    repository: registry.example.com/redis/redis
+    tag: "7.2.4-alpine"
+
+server:
+  replicas: 2
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 1
+      memory: 1Gi
+  extraArgs:
+    - --insecure
+
+controller:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: 2
+      memory: 2Gi
+
+repoServer:
+  replicas: 2
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 1
+      memory: 512Mi
+
+applicationSet:
+  replicas: 2
+
+dex:
+  enabled: false
+
+configs:
+  cm:
+    create: false
+  rbac:
+    create: false
+  secret:
+    createSecret: true

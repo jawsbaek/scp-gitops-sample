@@ -1,0 +1,1061 @@
+{
+  "_comment": "파일 의존관계 맵 v3 — 문서 영향(affects) + 코드 영향(code_affects) 이중 추적",
+  "_version": "3.0",
+  "_updated": "2026-03-10",
+  "_usage": "scripts/find-impact.sh <변경된_파일_경로> 로 자동 조회됨",
+  "_schema": {
+    "affects": "문서·README 최신화 대상 — [DOC-IMPACT] 로 출력",
+    "code_affects": "코드 로직·참조 검토 대상 — [CODE-IMPACT] 로 출력"
+  },
+  "_sources": [
+    "environments/main.tf (module.environment 단일 진입점)",
+    "modules/environment/main.tf (12개 서브모듈 오케스트레이션)",
+    ".github/workflows/*.yaml (on.paths 트리거 분석)",
+    "gitops-control-plane/apps/applicationset-*.yaml (소스 경로 패턴)",
+    "각 모듈 README.md 직접 분석"
+  ],
+  "rules": [
+    {
+      "id": "M-ENV",
+      "description": "environment 모듈 변경 (최상위 Composite 모듈 — 12개 서브모듈 오케스트레이션)",
+      "patterns": [
+        "modules/environment/"
+      ],
+      "affects": [
+        "modules/environment/README.md",
+        "modules/README.md",
+        "docs/PROVISIONING.md",
+        "docs/guides/scp-provider-guide.md",
+        "docs/architecture/overview.md",
+        "docs/node-pool-design.md",
+        "docs/cluster-load-design.md",
+        "README.md"
+      ],
+      "code_affects": [
+        "environments/dev/main.tf",
+        "environments/staging/main.tf",
+        "environments/prod/main.tf"
+      ]
+    },
+    {
+      "id": "M-VPC",
+      "description": "VPC 모듈 변경 (Foundation — 모든 네트워크의 기반)",
+      "patterns": [
+        "modules/vpc/"
+      ],
+      "affects": [
+        "modules/vpc/README.md",
+        "modules/environment/README.md",
+        "docs/architecture/network-topology.md",
+        "docs/NETWORK.md",
+        "docs/architecture/overview.md",
+        "docs/PROVISIONING.md"
+      ],
+      "code_affects": [
+        "modules/environment/main.tf"
+      ]
+    },
+    {
+      "id": "M-SEC",
+      "description": "보안 그룹 모듈 변경 (security — for_each CIDR 패턴, 6개 인스턴스: k8s/db/bastion_db/bastion_was/squid_lb/user_lb)",
+      "patterns": [
+        "modules/security/"
+      ],
+      "affects": [
+        "modules/security/README.md",
+        "modules/environment/README.md",
+        "docs/architecture/security-architecture.md",
+        "docs/SECURITY.md",
+        "docs/NETWORK.md",
+        "docs/security-requirements/access-control/rbac-matrix.md",
+        "docs/security-requirements/threat-models/gitops-pipeline-threats.md"
+      ],
+      "code_affects": [
+        "modules/environment/main.tf"
+      ]
+    },
+    {
+      "id": "M-SKE",
+      "description": "SKE 클러스터 모듈 변경 (Samsung Kubernetes Engine + 노드풀 + 파일스토리지)",
+      "patterns": [
+        "modules/ske-cluster/"
+      ],
+      "affects": [
+        "modules/ske-cluster/README.md",
+        "modules/environment/README.md",
+        "docs/architecture/overview.md",
+        "docs/PROVISIONING.md",
+        "docs/guides/scp-provider-guide.md",
+        "docs/node-pool-design.md",
+        "docs/cluster-load-design.md",
+        "docs/runbooks/cluster-recovery.md",
+        "README.md"
+      ],
+      "code_affects": [
+        "modules/environment/main.tf"
+      ]
+    },
+    {
+      "id": "M-DB",
+      "description": "데이터베이스 모듈 변경 (SCP DBaaS — EPAS PostgreSQL / Redis, 조건부 생성)",
+      "patterns": [
+        "modules/database/"
+      ],
+      "affects": [
+        "modules/database/README.md",
+        "modules/environment/README.md",
+        "docs/runbooks/database-failover.md",
+        "docs/guides/scp-provider-guide.md",
+        "docs/PROVISIONING.md"
+      ],
+      "code_affects": [
+        "modules/environment/main.tf"
+      ]
+    },
+    {
+      "id": "M-KEYPAIR",
+      "description": "키페어 모듈 변경 (SSH 키페어 — bastion/squid용 2개 인스턴스)",
+      "patterns": [
+        "modules/keypair/"
+      ],
+      "affects": [
+        "modules/keypair/README.md",
+        "modules/environment/README.md",
+        "docs/SECURITY.md",
+        "docs/guides/troubleshooting-guide.md",
+        "docs/runbooks/certificate-rotation.md"
+      ],
+      "code_affects": [
+        "modules/environment/main.tf"
+      ]
+    },
+    {
+      "id": "M-BASTION",
+      "description": "배스천 모듈 변경 (k8s-mgr / db 타입 2개 인스턴스)",
+      "patterns": [
+        "modules/bastion/"
+      ],
+      "affects": [
+        "modules/bastion/README.md",
+        "modules/environment/README.md",
+        "docs/NETWORK.md",
+        "docs/guides/troubleshooting-guide.md",
+        "docs/guides/scp-provider-guide.md"
+      ],
+      "code_affects": [
+        "modules/environment/main.tf"
+      ]
+    },
+    {
+      "id": "M-SQUID",
+      "description": "Squid 프록시 모듈 변경 (Egress 제어, air-gap 환경, squid_enabled 조건부)",
+      "patterns": [
+        "modules/squid-proxy/"
+      ],
+      "affects": [
+        "modules/squid-proxy/README.md",
+        "modules/environment/README.md",
+        "docs/NETWORK.md",
+        "docs/architecture/network-topology.md",
+        "docs/guides/troubleshooting-guide.md"
+      ],
+      "code_affects": [
+        "modules/environment/main.tf"
+      ]
+    },
+    {
+      "id": "M-LB",
+      "description": "로드밸런서 모듈 변경 (L4 NLB / L7 ALB, race condition 방지 time_sleep 포함)",
+      "patterns": [
+        "modules/load-balancer/"
+      ],
+      "affects": [
+        "modules/load-balancer/README.md",
+        "modules/environment/README.md",
+        "docs/NETWORK.md",
+        "docs/architecture/network-topology.md",
+        "docs/PROVISIONING.md"
+      ],
+      "code_affects": [
+        "modules/environment/main.tf"
+      ]
+    },
+    {
+      "id": "M-HARBOR",
+      "description": "Harbor 미러 모듈 변경 (registry.example.com 레지스트리 미러링, harbor_enabled 조건부)",
+      "patterns": [
+        "modules/harbor-mirror/"
+      ],
+      "affects": [
+        "modules/harbor-mirror/README.md",
+        "modules/environment/README.md",
+        "docs/guides/image-id-guide.md",
+        "docs/security-requirements/supply-chain/image-signing-policy.md",
+        "docs/SECURITY.md"
+      ],
+      "code_affects": [
+        "modules/environment/main.tf",
+        "cluster-services/registry-mirror/"
+      ]
+    },
+    {
+      "id": "M-OBJ",
+      "description": "오브젝트 스토리지 모듈 변경 (S3 호환 — Terraform 상태 백엔드, AES256 암호화, 버저닝)",
+      "patterns": [
+        "modules/object-storage/"
+      ],
+      "affects": [
+        "modules/object-storage/README.md",
+        "docs/guides/scp-provider-guide.md",
+        "docs/PROVISIONING.md"
+      ],
+      "code_affects": [
+        "environments/dev/backend.tf",
+        "environments/staging/backend.tf",
+        "environments/prod/backend.tf"
+      ]
+    },
+    {
+      "id": "M-IAM",
+      "description": "IAM 모듈 변경 (SCP Role/Policy/Group — TF 상태 백엔드 접근, SKE 노드 프로파일, 운영자 그룹)",
+      "patterns": [
+        "modules/iam/"
+      ],
+      "affects": [
+        "modules/iam/README.md",
+        "docs/architecture/security-architecture.md",
+        "docs/security-requirements/access-control/rbac-matrix.md",
+        "docs/SECURITY.md",
+        "docs/PROVISIONING.md"
+      ],
+      "code_affects": [
+        "modules/environment/main.tf",
+        "environments/dev/providers.tf",
+        "environments/staging/providers.tf",
+        "environments/prod/providers.tf"
+      ]
+    },
+    {
+      "id": "M-ALL-README",
+      "description": "모듈 라이브러리 루트 README 변경",
+      "patterns": [
+        "modules/README.md"
+      ],
+      "affects": [
+        "README.md",
+        "docs/PROVISIONING.md",
+        "docs/architecture/overview.md"
+      ]
+    },
+    {
+      "id": "ENV-MAIN",
+      "description": "environments/main.tf 변경 (module.environment 호출 진입점)",
+      "patterns": [
+        "environments/main.tf",
+        "environments/variables.tf",
+        "environments/outputs.tf",
+        "environments/data.tf"
+      ],
+      "affects": [
+        "docs/PROVISIONING.md",
+        "docs/guides/scp-provider-guide.md",
+        "docs/architecture/overview.md",
+        "modules/environment/README.md",
+        "README.md"
+      ],
+      "code_affects": [
+        "environments/dev/main.tf",
+        "environments/staging/main.tf",
+        "environments/prod/main.tf"
+      ]
+    },
+    {
+      "id": "ENV-BACKEND",
+      "description": "Terraform 백엔드 설정 변경 (SCP Object Storage S3 호환, AES256 암호화)",
+      "patterns": [
+        "environments/backend.tf",
+        "environments/dev/backend.tf",
+        "environments/staging/backend.tf",
+        "environments/prod/backend.tf"
+      ],
+      "affects": [
+        "docs/PROVISIONING.md",
+        "docs/guides/scp-provider-guide.md",
+        "docs/guides/disaster-recovery-checklist.md"
+      ]
+    },
+    {
+      "id": "ENV-PROVIDER",
+      "description": "SCP Provider 설정 변경 (samsungcloudplatformv2, 인증 설정)",
+      "patterns": [
+        "environments/providers.tf",
+        "environments/dev/",
+        "environments/staging/",
+        "environments/prod/"
+      ],
+      "affects": [
+        "docs/PROVISIONING.md",
+        "docs/guides/scp-provider-guide.md",
+        "docs/guides/cicd-guide.md"
+      ],
+      "code_affects": [
+        "environments/dev/providers.tf",
+        "environments/staging/providers.tf",
+        "environments/prod/providers.tf",
+        "environments/dev/backend.tf",
+        "environments/staging/backend.tf",
+        "environments/prod/backend.tf"
+      ]
+    },
+    {
+      "id": "ENV-TFVARS",
+      "description": "환경별 tfvars 변경 (dev/staging/prod 환경 특화 값)",
+      "patterns": [
+        "environments/dev.tfvars",
+        "environments/staging.tfvars",
+        "environments/prod.tfvars",
+        "environments/dev/terraform.tfvars",
+        "environments/staging/terraform.tfvars",
+        "environments/prod/terraform.tfvars"
+      ],
+      "affects": [
+        "docs/PROVISIONING.md",
+        "docs/guides/scp-provider-guide.md",
+        "docs/guides/disaster-recovery-checklist.md"
+      ]
+    },
+    {
+      "id": "POL-OPA-SEC",
+      "description": "OPA security.rego 변경 (컨테이너 보안 컨텍스트, 이미지 레지스트리 정책)",
+      "patterns": [
+        "policies/opa/security.rego"
+      ],
+      "affects": [
+        "policies/README.md",
+        "policies/AGENTS.md",
+        "docs/guides/policy-development-guide.md",
+        "docs/architecture/security-architecture.md",
+        "docs/SECURITY.md"
+      ],
+      "code_affects": [
+        "policies/opa/security_test.rego"
+      ]
+    },
+    {
+      "id": "POL-OPA-DATA",
+      "description": "OPA data-sovereignty.rego 변경 (리전 제약: kr-west1/kr-east1, Sovereign Cloud)",
+      "patterns": [
+        "policies/opa/data-sovereignty.rego"
+      ],
+      "affects": [
+        "policies/README.md",
+        "docs/guides/policy-development-guide.md",
+        "docs/SECURITY.md",
+        "CLAUDE.md"
+      ],
+      "code_affects": [
+        "policies/opa/data_sovereignty_test.rego"
+      ]
+    },
+    {
+      "id": "POL-OPA-COST",
+      "description": "OPA cost-control.rego 변경 (리소스 제한, CronJob 스펙 검사)",
+      "patterns": [
+        "policies/opa/cost-control.rego"
+      ],
+      "affects": [
+        "policies/README.md",
+        "docs/guides/policy-development-guide.md"
+      ],
+      "code_affects": [
+        "policies/opa/cost_control_test.rego"
+      ]
+    },
+    {
+      "id": "POL-OPA-NET",
+      "description": "OPA networking.rego 변경 (네트워크 정책 검사)",
+      "patterns": [
+        "policies/opa/networking.rego"
+      ],
+      "affects": [
+        "policies/README.md",
+        "docs/guides/policy-development-guide.md",
+        "docs/NETWORK.md"
+      ],
+      "code_affects": [
+        "policies/opa/networking_test.rego"
+      ]
+    },
+    {
+      "id": "POL-OPA-LIB",
+      "description": "OPA 공용 헬퍼 라이브러리 변경 (lib/scp_helpers.rego — 모든 정책에서 import)",
+      "patterns": [
+        "policies/opa/lib/"
+      ],
+      "affects": [
+        "policies/README.md",
+        "docs/guides/policy-development-guide.md"
+      ],
+      "code_affects": [
+        "policies/opa/security.rego",
+        "policies/opa/data-sovereignty.rego",
+        "policies/opa/cost-control.rego",
+        "policies/opa/networking.rego",
+        "policies/opa/security_test.rego",
+        "policies/opa/data_sovereignty_test.rego",
+        "policies/opa/cost_control_test.rego",
+        "policies/opa/networking_test.rego"
+      ]
+    },
+    {
+      "id": "POL-OPA-TESTS",
+      "description": "OPA 단위 테스트 변경",
+      "patterns": [
+        "policies/opa/security_test.rego",
+        "policies/opa/data_sovereignty_test.rego",
+        "policies/opa/cost_control_test.rego",
+        "policies/opa/networking_test.rego"
+      ],
+      "affects": [
+        "policies/README.md",
+        "docs/guides/policy-development-guide.md"
+      ]
+    },
+    {
+      "id": "POL-CONFTEST",
+      "description": "Conftest Terraform 정책 변경 (Terraform plan 단계 region/tags/security 검증)",
+      "patterns": [
+        "policies/conftest/"
+      ],
+      "affects": [
+        "policies/README.md",
+        "docs/guides/policy-development-guide.md",
+        "docs/guides/cicd-guide.md"
+      ],
+      "code_affects": [
+        ".github/workflows/policy-check.yaml"
+      ]
+    },
+    {
+      "id": "POL-KYV-REG",
+      "description": "Kyverno 이미지 레지스트리 제한 정책 변경 (registry.example.com 전용)",
+      "patterns": [
+        "policies/kyverno/restrict-registries.yaml"
+      ],
+      "affects": [
+        "policies/README.md",
+        "docs/guides/policy-development-guide.md",
+        "docs/SECURITY.md",
+        "docs/security-requirements/supply-chain/image-signing-policy.md",
+        "app-manifests/README.md"
+      ]
+    },
+    {
+      "id": "POL-KYV-LATEST",
+      "description": "Kyverno latest 태그 금지 정책 변경",
+      "patterns": [
+        "policies/kyverno/disallow-latest-tag.yaml"
+      ],
+      "affects": [
+        "policies/README.md",
+        "docs/guides/policy-development-guide.md",
+        "docs/SECURITY.md",
+        "app-manifests/README.md",
+        "CLAUDE.md"
+      ]
+    },
+    {
+      "id": "POL-KYV-LABELS",
+      "description": "Kyverno 필수 레이블 정책 변경 (environment/team/managed-by)",
+      "patterns": [
+        "policies/kyverno/require-labels.yaml"
+      ],
+      "affects": [
+        "policies/README.md",
+        "docs/guides/policy-development-guide.md",
+        "app-manifests/KUSTOMIZE_PATTERNS.md"
+      ]
+    },
+    {
+      "id": "POL-KYV-SECURITY",
+      "description": "Kyverno 보안 컨텍스트 정책 변경 (runAsNonRoot/readOnly/allowPrivilegeEscalation)",
+      "patterns": [
+        "policies/kyverno/require-run-as-nonroot.yaml",
+        "policies/kyverno/require-readonly-rootfs.yaml",
+        "policies/kyverno/restrict-host-ports.yaml",
+        "policies/kyverno/restrict-volume-types.yaml"
+      ],
+      "affects": [
+        "policies/README.md",
+        "docs/SECURITY.md",
+        "docs/architecture/security-architecture.md",
+        "docs/guides/policy-development-guide.md",
+        "app-manifests/README.md",
+        "CLAUDE.md"
+      ]
+    },
+    {
+      "id": "POL-KYV-MISC",
+      "description": "Kyverno 기타 정책 변경 (네트워크/프로브/네임스페이스)",
+      "patterns": [
+        "policies/kyverno/require-network-policy.yaml",
+        "policies/kyverno/require-probes.yaml",
+        "policies/kyverno/disallow-default-namespace.yaml"
+      ],
+      "affects": [
+        "policies/README.md",
+        "docs/guides/policy-development-guide.md",
+        "cluster-services/network-policies/",
+        "app-manifests/README.md"
+      ]
+    },
+    {
+      "id": "GIT-ARGOCD-CFG",
+      "description": "Argo CD ConfigMap/RBAC 설정 변경",
+      "patterns": [
+        "gitops-control-plane/argocd/argocd-cm.yaml",
+        "gitops-control-plane/argocd/argocd-rbac-cm.yaml"
+      ],
+      "affects": [
+        "gitops-control-plane/README.md",
+        "docs/architecture/gitops-flow.md",
+        "docs/guides/cicd-guide.md",
+        "docs/runbooks/argocd-disaster-recovery.md",
+        "docs/security-requirements/access-control/rbac-matrix.md"
+      ]
+    },
+    {
+      "id": "GIT-ARGOCD-NOTIF",
+      "description": "Argo CD 알림 설정 변경",
+      "patterns": [
+        "gitops-control-plane/argocd/argocd-notifications-cm.yaml"
+      ],
+      "affects": [
+        "gitops-control-plane/README.md",
+        "docs/guides/monitoring-guide.md"
+      ]
+    },
+    {
+      "id": "GIT-APPSET-INFRA",
+      "description": "인프라 ApplicationSet 변경 (소스: environments/*/infra/)",
+      "patterns": [
+        "gitops-control-plane/apps/applicationset-infra.yaml"
+      ],
+      "affects": [
+        "gitops-control-plane/README.md",
+        "docs/architecture/gitops-flow.md",
+        "docs/guides/cicd-guide.md",
+        "docs/PROVISIONING.md"
+      ]
+    },
+    {
+      "id": "GIT-APPSET-SVC",
+      "description": "클러스터 서비스 ApplicationSet 변경 (소스: cluster-services/*/, sync wave -5~10)",
+      "patterns": [
+        "gitops-control-plane/apps/applicationset-services.yaml"
+      ],
+      "affects": [
+        "gitops-control-plane/README.md",
+        "docs/architecture/gitops-flow.md",
+        "docs/guides/cicd-guide.md",
+        "cluster-services/README.md"
+      ]
+    },
+    {
+      "id": "GIT-APPSET-APPS",
+      "description": "애플리케이션 ApplicationSet 변경 (소스: app-manifests/overlays/{dev,staging,prod}/*/)",
+      "patterns": [
+        "gitops-control-plane/apps/applicationset-apps.yaml"
+      ],
+      "affects": [
+        "gitops-control-plane/README.md",
+        "docs/architecture/gitops-flow.md",
+        "docs/guides/cicd-guide.md",
+        "app-manifests/README.md"
+      ]
+    },
+    {
+      "id": "GIT-PROJECTS",
+      "description": "Argo CD Project 변경 (platform/apps/infra 프로젝트 권한)",
+      "patterns": [
+        "gitops-control-plane/projects/"
+      ],
+      "affects": [
+        "gitops-control-plane/README.md",
+        "docs/architecture/gitops-flow.md",
+        "docs/security-requirements/access-control/rbac-matrix.md",
+        "docs/SECURITY.md"
+      ]
+    },
+    {
+      "id": "GIT-APP-OF-APPS",
+      "description": "App-of-Apps 루트 애플리케이션 변경",
+      "patterns": [
+        "gitops-control-plane/apps/app-of-apps.yaml"
+      ],
+      "affects": [
+        "gitops-control-plane/README.md",
+        "docs/architecture/gitops-flow.md",
+        "docs/guides/cicd-guide.md",
+        "README.md"
+      ]
+    },
+    {
+      "id": "CS-ARGOCD",
+      "description": "클러스터 서비스 — Argo CD Helm values 변경 (sync wave 0)",
+      "patterns": [
+        "cluster-services/argocd/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/architecture/gitops-flow.md",
+        "docs/guides/cicd-guide.md",
+        "docs/runbooks/argocd-disaster-recovery.md",
+        "gitops-control-plane/README.md"
+      ]
+    },
+    {
+      "id": "CS-OPENBAO",
+      "description": "클러스터 서비스 — OpenBao/Vault 설정 변경 (sync wave -5, secrets 의존성)",
+      "patterns": [
+        "cluster-services/openbao/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/runbooks/vault-unseal.md",
+        "docs/architecture/security-architecture.md",
+        "docs/security-requirements/supply-chain/terraform-provider-policy.md",
+        "scripts/bootstrap-openbao.sh"
+      ],
+      "code_affects": [
+        "cluster-services/secrets/"
+      ]
+    },
+    {
+      "id": "CS-CERTMGR",
+      "description": "클러스터 서비스 — cert-manager 변경 (sync wave -3, TLS 인증서 관리)",
+      "patterns": [
+        "cluster-services/cert-manager/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/runbooks/certificate-rotation.md",
+        "docs/architecture/security-architecture.md"
+      ]
+    },
+    {
+      "id": "CS-CNPG",
+      "description": "클러스터 서비스 — CloudNativePG 오퍼레이터 변경 (sync wave -2)",
+      "patterns": [
+        "cluster-services/cnpg/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/runbooks/database-failover.md"
+      ],
+      "code_affects": [
+        "cluster-services/cnpg-clusters/"
+      ]
+    },
+    {
+      "id": "CS-CNPG-CLUSTER",
+      "description": "클러스터 서비스 — CNPG 클러스터 인스턴스 변경 (itop-db/langraph-agent-db/umami-db)",
+      "patterns": [
+        "cluster-services/cnpg-clusters/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/runbooks/database-failover.md"
+      ]
+    },
+    {
+      "id": "CS-MONITORING",
+      "description": "클러스터 서비스 — SigNoz 모니터링 변경 (sync wave 1)",
+      "patterns": [
+        "cluster-services/monitoring/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/guides/monitoring-guide.md",
+        "docs/architecture/overview.md"
+      ]
+    },
+    {
+      "id": "CS-NETPOL",
+      "description": "클러스터 서비스 — NetworkPolicy 변경 (default-deny-all + allow-* 패턴)",
+      "patterns": [
+        "cluster-services/network-policies/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/NETWORK.md",
+        "docs/architecture/network-topology.md",
+        "docs/SECURITY.md"
+      ],
+      "code_affects": [
+        "policies/kyverno/require-network-policy.yaml"
+      ]
+    },
+    {
+      "id": "CS-RBAC",
+      "description": "클러스터 서비스 — K8s RBAC 변경 (ClusterRole/ServiceAccount/RoleBinding)",
+      "patterns": [
+        "cluster-services/rbac/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/security-requirements/access-control/rbac-matrix.md",
+        "docs/SECURITY.md",
+        "docs/architecture/security-architecture.md"
+      ]
+    },
+    {
+      "id": "CS-SECRETS",
+      "description": "클러스터 서비스 — External Secrets Operator 설정 변경 (sync wave -2, Vault 연동)",
+      "patterns": [
+        "cluster-services/secrets/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/architecture/security-architecture.md",
+        "docs/SECURITY.md"
+      ],
+      "code_affects": [
+        "cluster-services/openbao/"
+      ]
+    },
+    {
+      "id": "CS-MESH",
+      "description": "클러스터 서비스 — Istio 서비스 메시 변경 (Gateway/AuthorizationPolicy/PeerAuthentication)",
+      "patterns": [
+        "cluster-services/service-mesh/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/NETWORK.md",
+        "docs/architecture/network-topology.md",
+        "docs/architecture/security-architecture.md"
+      ]
+    },
+    {
+      "id": "CS-STORAGE",
+      "description": "클러스터 서비스 — StorageClass / VolumeSnapshotClass 변경",
+      "patterns": [
+        "cluster-services/storage/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/guides/disaster-recovery-checklist.md"
+      ]
+    },
+    {
+      "id": "CS-NS",
+      "description": "클러스터 서비스 — Namespace / LimitRange / ResourceQuota 변경",
+      "patterns": [
+        "cluster-services/namespaces/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/architecture/overview.md"
+      ]
+    },
+    {
+      "id": "CS-REGMIRROR",
+      "description": "클러스터 서비스 — Harbor 레지스트리 미러 설정 변경 (containerd 데몬셋)",
+      "patterns": [
+        "cluster-services/registry-mirror/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/guides/image-id-guide.md",
+        "docs/security-requirements/supply-chain/image-signing-policy.md"
+      ]
+    },
+    {
+      "id": "CS-COREDNS",
+      "description": "클러스터 서비스 — CoreDNS 커스텀 ConfigMap 변경",
+      "patterns": [
+        "cluster-services/coredns/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/NETWORK.md",
+        "docs/guides/troubleshooting-guide.md"
+      ]
+    },
+    {
+      "id": "CS-ROLLOUTS",
+      "description": "클러스터 서비스 — Argo Rollouts 설정 변경",
+      "patterns": [
+        "cluster-services/argo-rollouts/"
+      ],
+      "affects": [
+        "cluster-services/README.md",
+        "docs/guides/cicd-guide.md"
+      ],
+      "code_affects": [
+        "app-manifests/base/rollout.yaml",
+        "app-manifests/base/analysis-template.yaml"
+      ]
+    },
+    {
+      "id": "APP-BASE",
+      "description": "앱 매니페스트 공통 Base 변경 (deployment/rollout/service/hpa/analysis-template)",
+      "patterns": [
+        "app-manifests/base/"
+      ],
+      "affects": [
+        "app-manifests/README.md",
+        "app-manifests/KUSTOMIZE_PATTERNS.md",
+        "docs/architecture/gitops-flow.md",
+        "docs/guides/cicd-guide.md"
+      ],
+      "code_affects": [
+        "app-manifests/itop/",
+        "app-manifests/langraph-agent/",
+        "app-manifests/umami/"
+      ]
+    },
+    {
+      "id": "APP-ITOP",
+      "description": "itop 앱 매니페스트 변경 (deployment/service/configmap/networkpolicy/external-secret)",
+      "patterns": [
+        "app-manifests/itop/"
+      ],
+      "affects": [
+        "app-manifests/README.md",
+        "app-manifests/KUSTOMIZE_PATTERNS.md"
+      ],
+      "code_affects": [
+        "cluster-services/cnpg-clusters/itop-db/",
+        "cluster-services/network-policies/allow-itop.yaml"
+      ]
+    },
+    {
+      "id": "APP-LANGRAPH",
+      "description": "langraph-agent 앱 매니페스트 변경 (api/worker deployment + CronJob scheduler)",
+      "patterns": [
+        "app-manifests/langraph-agent/"
+      ],
+      "affects": [
+        "app-manifests/README.md",
+        "app-manifests/KUSTOMIZE_PATTERNS.md"
+      ],
+      "code_affects": [
+        "cluster-services/cnpg-clusters/langraph-agent-db/",
+        "cluster-services/network-policies/allow-langraph.yaml"
+      ]
+    },
+    {
+      "id": "APP-UMAMI",
+      "description": "umami 앱 매니페스트 변경 (analytics 서비스)",
+      "patterns": [
+        "app-manifests/umami/"
+      ],
+      "affects": [
+        "app-manifests/README.md",
+        "app-manifests/KUSTOMIZE_PATTERNS.md"
+      ],
+      "code_affects": [
+        "cluster-services/cnpg-clusters/umami-db/",
+        "cluster-services/network-policies/allow-umami.yaml"
+      ]
+    },
+    {
+      "id": "APP-KUSTOMIZE-PATTERN",
+      "description": "Kustomize 패턴 문서 변경",
+      "patterns": [
+        "app-manifests/KUSTOMIZE_PATTERNS.md"
+      ],
+      "affects": [
+        "app-manifests/README.md",
+        "docs/architecture/gitops-flow.md",
+        "docs/guides/cicd-guide.md"
+      ]
+    },
+    {
+      "id": "CI-TF-VALIDATE",
+      "description": "terraform-validate.yaml 변경 (트리거: environments/**, modules/**)",
+      "patterns": [
+        ".github/workflows/terraform-validate.yaml"
+      ],
+      "affects": [
+        ".github/workflows/README.md",
+        "docs/guides/cicd-guide.md",
+        "docs/CONTRIBUTING.md",
+        "README.md"
+      ],
+      "code_affects": [
+        ".github/workflows/policy-check.yaml",
+        "Makefile"
+      ]
+    },
+    {
+      "id": "CI-POLICY-CHECK",
+      "description": "policy-check.yaml 변경 (트리거: environments/**, modules/**, policies/**, app-manifests/**, cluster-services/**, gitops-control-plane/**)",
+      "patterns": [
+        ".github/workflows/policy-check.yaml"
+      ],
+      "affects": [
+        ".github/workflows/README.md",
+        "docs/guides/cicd-guide.md",
+        "docs/guides/policy-development-guide.md",
+        "docs/CONTRIBUTING.md"
+      ]
+    },
+    {
+      "id": "CI-GITOPS-SYNC",
+      "description": "gitops-sync.yaml 변경 (수동 dispatch — dev/staging/prod ArgoCD 동기화)",
+      "patterns": [
+        ".github/workflows/gitops-sync.yaml"
+      ],
+      "affects": [
+        ".github/workflows/README.md",
+        "docs/guides/cicd-guide.md",
+        "docs/runbooks/argocd-disaster-recovery.md"
+      ]
+    },
+    {
+      "id": "CFG-MAKEFILE",
+      "description": "Makefile 변경 (IaC 자동화 진입점 — TF=tofu 기본값, 모든 명령 정의)",
+      "patterns": [
+        "Makefile"
+      ],
+      "affects": [
+        "README.md",
+        "docs/CONTRIBUTING.md",
+        "docs/guides/cicd-guide.md",
+        "docs/guides/troubleshooting-guide.md"
+      ],
+      "code_affects": [
+        ".github/workflows/terraform-validate.yaml",
+        ".github/workflows/policy-check.yaml"
+      ]
+    },
+    {
+      "id": "CFG-CLAUDE-MD",
+      "description": "CLAUDE.md 변경 (SCP 보안 정책, 코딩 컨벤션, 금지 항목)",
+      "patterns": [
+        "CLAUDE.md"
+      ],
+      "affects": [
+        ".claude/agents/scp-reviewer.md",
+        ".claude/agents/impact-reviewer.md",
+        "README.md",
+        "docs/SECURITY.md"
+      ]
+    },
+    {
+      "id": "CFG-CLAUDE-SETTINGS",
+      "description": ".claude/settings.json 변경 (Claude Code 권한/훅 설정)",
+      "patterns": [
+        ".claude/settings.json"
+      ],
+      "affects": [
+        "CLAUDE.md",
+        ".claude/agents/scp-reviewer.md"
+      ]
+    },
+    {
+      "id": "CFG-DEPMAP",
+      "description": ".claude/dependency-map.json 변경 (이 파일 자체)",
+      "patterns": [
+        ".claude/dependency-map.json"
+      ],
+      "affects": [
+        ".claude/commands/review-impact.md",
+        ".claude/agents/impact-reviewer.md"
+      ],
+      "code_affects": [
+        "scripts/find-impact.sh",
+        "scripts/pre-commit-impact.sh"
+      ]
+    },
+    {
+      "id": "CFG-PRECOMMIT",
+      "description": ".pre-commit-config.yaml 변경",
+      "patterns": [
+        ".pre-commit-config.yaml"
+      ],
+      "affects": [
+        "Makefile",
+        "docs/CONTRIBUTING.md",
+        "README.md"
+      ]
+    },
+    {
+      "id": "CFG-README",
+      "description": "루트 README.md 변경",
+      "patterns": [
+        "README.md"
+      ],
+      "affects": [
+        "docs/CONTRIBUTING.md",
+        "docs/architecture/overview.md",
+        "docs/PROVISIONING.md"
+      ]
+    },
+    {
+      "id": "DOC-ARCH-OVERVIEW",
+      "description": "아키텍처 개요 문서 변경",
+      "patterns": [
+        "docs/architecture/overview.md",
+        "docs/ARCHITECTURE.md"
+      ],
+      "affects": [
+        "README.md",
+        "docs/architecture/gitops-flow.md",
+        "docs/architecture/network-topology.md"
+      ]
+    },
+    {
+      "id": "DOC-SECURITY",
+      "description": "보안 문서 변경",
+      "patterns": [
+        "docs/SECURITY.md",
+        "docs/architecture/security-architecture.md"
+      ],
+      "affects": [
+        "CLAUDE.md",
+        "docs/security-requirements/",
+        "policies/README.md"
+      ]
+    },
+    {
+      "id": "DOC-PROVISIONING",
+      "description": "프로비저닝 가이드 변경",
+      "patterns": [
+        "docs/PROVISIONING.md",
+        "docs/provisioning-issues.md"
+      ],
+      "affects": [
+        "README.md",
+        "docs/guides/scp-provider-guide.md",
+        "docs/guides/disaster-recovery-checklist.md"
+      ]
+    },
+    {
+      "id": "DOC-RUNBOOKS",
+      "description": "운영 런북 변경 (argocd-dr/certificate-rotation/cluster-recovery/database-failover/vault-unseal)",
+      "patterns": [
+        "docs/runbooks/"
+      ],
+      "affects": [
+        "docs/guides/troubleshooting-guide.md",
+        "docs/guides/disaster-recovery-checklist.md"
+      ]
+    },
+    {
+      "id": "DOC-SCRIPTS",
+      "description": "scripts/ 운영 스크립트 변경",
+      "patterns": [
+        "scripts/"
+      ],
+      "affects": [
+        "scripts/README.md",
+        "Makefile",
+        "docs/guides/troubleshooting-guide.md"
+      ]
+    }
+  ]
+}

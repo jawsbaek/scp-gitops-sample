@@ -1,0 +1,53 @@
+# CoreDNS 커스터마이징 ConfigMap
+# *service.example.internal 내부 도메인 및 registry.example.com 전용 해석
+#
+# ⚠️  IP 주소 플레이스홀더 사용 안내
+#    아래 __PLACEHOLDER__ 값은 환경별 kustomize 오버레이에서 반드시 교체해야 합니다.
+#    overlays/{dev,staging,prod}/coredns-patch.yaml 에서 실제 IP를 지정하세요.
+#    절대 이 파일에 실제 IP를 직접 커밋하지 마세요.
+#
+#    필요 환경변수 (오버레이 패치 기준):
+#      SCP_DNS_SERVER_1  — SCP 내부 DNS 서버 1차 IP
+#      SCP_DNS_SERVER_2  — SCP 내부 DNS 서버 2차 IP
+#      HARBOR_INTERNAL_IP — Harbor 레지스트리 서버 IP
+#      GITLAB_INTERNAL_IP — GitLab 서버 IP
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-custom
+  namespace: kube-system
+  labels:
+    managed-by: scp-gitops
+data:
+  scp.internal.server: |
+    # SCP 내부 도메인 포워딩
+    # __SCP_DNS_SERVER_1__ 및 __SCP_DNS_SERVER_2__ 를 실제 DNS IP로 교체
+    scp.internal:53 {
+        errors
+        cache 30
+        forward . __SCP_DNS_SERVER_1__ __SCP_DNS_SERVER_2__ {
+            prefer_udp
+        }
+    }
+  harbor.override: |
+    # registry.example.com 직접 호스트 해석
+    # __HARBOR_INTERNAL_IP__ 를 실제 Harbor 서버 IP로 교체
+    registry.example.com:53 {
+        errors
+        hosts {
+            __HARBOR_INTERNAL_IP__ registry.example.com
+            fallthrough
+        }
+        cache 30
+    }
+  gitlab.override: |
+    # git.example.com 직접 호스트 해석
+    # __GITLAB_INTERNAL_IP__ 를 실제 GitLab 서버 IP로 교체
+    git.example.com:53 {
+        errors
+        hosts {
+            __GITLAB_INTERNAL_IP__ git.example.com
+            fallthrough
+        }
+        cache 30
+    }

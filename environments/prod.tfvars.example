@@ -1,0 +1,220 @@
+# =============================================
+# 프로덕션 환경 설정값
+# =============================================
+# 엄격한 변경 통제와 고가용성(HA) 구성을 적용합니다.
+
+environment = "prod"
+account_id  = "" # SCP 계정 ID (TF_VAR_account_id 환경변수로 주입)
+
+extra_tags = {
+  Criticality = "high"
+}
+
+# ----- VPC -----
+vpc_name = "scp-gitops-prd-vpc"
+vpc_cidr = "10.30.0.0/16"
+
+public_subnets = [
+  {
+    name              = "prd-public-subnet-1"
+    cidr              = "10.30.1.0/24"
+    availability_zone = "KR-1a"
+  },
+  {
+    name              = "prd-public-subnet-2"
+    cidr              = "10.30.2.0/24"
+    availability_zone = "KR-1b"
+  }
+]
+
+private_subnets = [
+  {
+    name              = "prd-private-k8s-subnet-1"
+    cidr              = "10.30.10.0/24"
+    availability_zone = "KR-1a"
+  },
+  {
+    name              = "prd-private-k8s-subnet-2"
+    cidr              = "10.30.11.0/24"
+    availability_zone = "KR-1b"
+  },
+  {
+    name              = "prd-private-db-subnet-1"
+    cidr              = "10.30.20.0/24"
+    availability_zone = "KR-1a"
+  },
+  {
+    name              = "prd-private-db-subnet-2"
+    cidr              = "10.30.21.0/24"
+    availability_zone = "KR-1b"
+  },
+  {
+    name              = "prd-private-proxy-subnet"
+    cidr              = "10.30.30.0/24"
+    availability_zone = "KR-1a"
+  }
+]
+
+# ----- 서브넷 역할 매핑 -----
+k8s_subnet_name       = "prd-private-k8s-subnet-1"
+db_subnet_name        = "prd-private-db-subnet-1"
+proxy_subnet_name     = "prd-private-proxy-subnet"
+k8s_node_subnet_names = ["prd-private-k8s-subnet-1", "prd-private-k8s-subnet-2"]
+
+# ----- 보안 그룹 CIDR (멀티 AZ 수퍼넷) -----
+k8s_cidr    = "10.30.10.0/23"
+db_cidr     = "10.30.20.0/23"
+public_cidr = "10.30.1.0/23"
+proxy_cidr  = "10.30.30.0/24"
+
+# ----- 환경별 플래그 (프로덕션: 최대 보안/가용성) -----
+enable_ha          = true
+enable_nat_gateway = true
+
+# ----- SKE 클러스터 -----
+cluster_name = "scp-gitops-prd-cluster"
+k8s_version  = "v1.32.8"
+
+# ----- 노드 풀 -----
+node_pools = [
+  # ---- system-pool: ArgoCD, OpenBao, Umami, CNPG Operator ----
+  # ⚠️ s1v8m16 (8vCore, 16GB) 사용 — SCP 콘솔에서 스펙 확인 필요
+  {
+    name       = "system-pool"
+    node_count = 3
+    node_spec  = "s1v8m16"      # 8 vCore, 16GB (추정 — SCP 콘솔 확인 필요)
+    os_type    = "ubuntu 22.04" # SKE v1.32.8 호환
+    disk_size  = 104            # SCP 최솟값 (GB)
+    disk_type  = "SSD"
+    auto_scale = false
+    labels = {
+      "workload-type" = "system"
+      "environment"   = "prod"
+    }
+    taints = [
+      {
+        key    = "node-role"
+        value  = "system"
+        effect = "NoSchedule"
+      }
+    ]
+  },
+  # ---- app-pool: CNPG PostgreSQL 클러스터, 앱 워크로드 ----
+  # ⚠️ s1v8m16 (8vCore, 16GB) 사용 — SCP 콘솔에서 스펙 확인 필요
+  {
+    name           = "app-pool"
+    node_count     = 3
+    node_spec      = "s1v8m16" # 8 vCore, 16GB (추정 — SCP 콘솔 확인 필요)
+    os_type        = "ubuntu 22.04"
+    disk_size      = 104
+    disk_type      = "SSD"
+    auto_scale     = true
+    min_node_count = 3
+    max_node_count = 10
+    labels = {
+      "workload-type" = "app"
+      "environment"   = "prod"
+    }
+    taints = []
+  },
+  # ---- signoz-pool: ClickHouse + SigNoz (무거운 I/O 워크로드) ----
+  # ⚠️ s1v8m16 (8vCore, 16GB) 사용 — SCP 콘솔에서 스펙 확인 필요
+  {
+    name       = "signoz-pool"
+    node_count = 2
+    node_spec  = "s1v8m16" # 8 vCore, 16GB (추정 — SCP 콘솔 확인 필요)
+    os_type    = "ubuntu 22.04"
+    disk_size  = 104
+    disk_type  = "SSD"
+    auto_scale = false
+    labels = {
+      "workload-type" = "monitoring"
+      "environment"   = "prod"
+    }
+    taints = [
+      {
+        key    = "workload-type"
+        value  = "monitoring"
+        effect = "NoSchedule"
+      }
+    ]
+  },
+  # ---- ai-pool: LangGraph AI Agent 시스템 ----
+  # ⚠️ s1v8m16 (8vCore, 16GB) 사용 — SCP 콘솔에서 스펙 확인 필요
+  {
+    name           = "ai-pool"
+    node_count     = 2
+    node_spec      = "s1v8m16" # 8 vCore, 16GB (추정 — SCP 콘솔 확인 필요)
+    os_type        = "ubuntu 22.04"
+    disk_size      = 104
+    disk_type      = "SSD"
+    auto_scale     = true
+    min_node_count = 2
+    max_node_count = 8
+    labels = {
+      "workload-type" = "ai"
+      "environment"   = "prod"
+    }
+    taints = [
+      {
+        key    = "workload-type"
+        value  = "ai"
+        effect = "NoSchedule"
+      }
+    ]
+  },
+  # ---- batch-pool: 배치/대용량 처리 워크로드 (scale-to-zero 지원) ----
+  # ⚠️ s1v16m32 (16vCore, 32GB) 사용 — SCP 콘솔에서 스펙 확인 필요
+  {
+    name           = "batch-pool"
+    node_count     = 0
+    node_spec      = "s1v16m32" # 16 vCore, 32GB (추정 — SCP 콘솔 확인 필요)
+    os_type        = "ubuntu 22.04"
+    disk_size      = 104
+    disk_type      = "SSD"
+    auto_scale     = true
+    min_node_count = 0
+    max_node_count = 5
+    labels = {
+      "workload-type" = "batch"
+      "environment"   = "prod"
+    }
+    taints = [
+      {
+        key    = "workload-type"
+        value  = "batch"
+        effect = "NoSchedule"
+      }
+    ]
+  }
+]
+
+# ----- 데이터베이스 (프로덕션: 고사양) -----
+db_spec                     = "db1v8m32"
+db_storage_size             = 500
+redis_spec                  = "db1v8m32"
+epas_backup_retention_days  = 14
+redis_backup_retention_days = 7
+
+# ----- Squid Proxy (프로덕션: 고사양) -----
+squid_spec = "s1v4m8"
+
+# ----- 관리자 접근 CIDR (Bastion SSH) -----
+admin_cidr = []
+
+# ----- 외부 접근 허용 CIDR (웹 LB 80/443) -----
+# 프로덕션: 승인된 WAF/CDN IP 대역으로 제한 필요
+user_access_cidr = [
+  "0.0.0.0/0", # TODO: 운영 전 WAF/CDN IP 대역으로 반드시 교체
+]
+
+# ----- 프록시 서브넷 NAT Gateway -----
+enable_proxy_nat_gateway = true
+
+# ----- 방화벽 (프로덕션: 활성화) -----
+create_firewall = true
+
+# ----- 삭제 방지 (프로덕션: 활성화) -----
+enable_deletion_protection = true
+
+

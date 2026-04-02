@@ -1,0 +1,48 @@
+# readiness/liveness probe 필수 설정
+# probe 없는 Pod는 트래픽 제어 불가 및 장애 감지 불능
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-probes
+  annotations:
+    policies.kyverno.io/title: Probe 필수 설정
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      모든 컨테이너에 readinessProbe와 livenessProbe를 설정해야 합니다.
+      probe가 없으면 K8s가 트래픽 라우팅 및 장애 복구를 올바르게 처리하지 못합니다.
+spec:
+  validationFailureAction: Audit
+  background: true
+  rules:
+    - name: require-readiness-probe
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - staging-apps
+                - prod-apps
+      validate:
+        message: "readinessProbe를 설정해야 합니다."
+        pattern:
+          spec:
+            containers:
+              - readinessProbe:
+                  (httpGet | tcpSocket | exec | grpc): "*"
+    - name: require-liveness-probe
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - prod-apps
+      validate:
+        message: "prod 환경에서는 livenessProbe를 설정해야 합니다."
+        pattern:
+          spec:
+            containers:
+              - livenessProbe:
+                  (httpGet | tcpSocket | exec | grpc): "*"

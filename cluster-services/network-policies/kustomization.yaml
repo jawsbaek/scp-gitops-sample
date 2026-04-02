@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# 클러스터 전체 NetworkPolicy
+# 적용 순서: default-deny → 예외 허용 정책 순으로 적용
+resources:
+  - default-deny-all.yaml
+  - allow-dns.yaml
+  - allow-monitoring.yaml
+  - allow-istio-control.yaml
+  - allow-argocd.yaml
+  - allow-vault.yaml
+  - allow-cnpg.yaml
+  - allow-itop.yaml
+  - allow-umami.yaml
+  - allow-langraph.yaml

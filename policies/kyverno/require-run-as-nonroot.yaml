@@ -1,0 +1,35 @@
+# runAsNonRoot 강제
+# root 권한 컨테이너는 호스트 침해 시 전체 노드 접근 가능
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-run-as-nonroot
+  annotations:
+    policies.kyverno.io/title: Non-root 컨테이너 실행 강제
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      모든 컨테이너는 root가 아닌 사용자로 실행되어야 합니다.
+      runAsNonRoot: true 또는 runAsUser > 0 설정이 필요합니다.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-non-root-container
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - prod-apps
+                - staging-apps
+      validate:
+        message: "컨테이너는 root 권한 없이 실행되어야 합니다. securityContext.runAsNonRoot: true를 설정하세요."
+        pattern:
+          spec:
+            =(securityContext):
+              =(runAsNonRoot): true
+            containers:
+              - securityContext:
+                  runAsNonRoot: true

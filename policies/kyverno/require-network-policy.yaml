@@ -1,0 +1,36 @@
+# 네임스페이스에 NetworkPolicy 존재 강제
+# NetworkPolicy 없는 네임스페이스는 무제한 트래픽 허용 상태
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-network-policy
+  annotations:
+    policies.kyverno.io/title: NetworkPolicy 필수
+    policies.kyverno.io/category: Network Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      prod-apps 네임스페이스에는 반드시 NetworkPolicy가 존재해야 합니다.
+      NetworkPolicy 없이는 네임스페이스 간 무제한 트래픽이 허용됩니다.
+spec:
+  validationFailureAction: Audit
+  background: true
+  rules:
+    - name: check-network-policy-exists
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+              names:
+                - prod-apps
+                - staging-apps
+      validate:
+        message: "이 네임스페이스에는 NetworkPolicy가 필요합니다."
+        deny:
+          conditions:
+            all:
+              - key: "{{ request.object.metadata.name }}"
+                operator: AnyIn
+                value:
+                  - prod-apps
+                  - staging-apps

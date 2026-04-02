@@ -1,0 +1,22 @@
+# Vault(OpenBao) 서버 TLS 인증서
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: vault-server-tls
+  namespace: vault
+  labels:
+    managed-by: scp-gitops
+spec:
+  secretName: vault-server-tls
+  duration: 2160h   # 90일
+  renewBefore: 360h # 15일 전 갱신
+  commonName: openbao.vault.svc.cluster.local
+  dnsNames:
+    - openbao.vault.svc.cluster.local
+    - openbao.vault.svc
+    - openbao
+    # TODO: Vault UI 외부 접근 주소 추가 시 여기에 추가
+  issuerRef:
+    name: scp-ca-issuer
+    kind: ClusterIssuer
+    group: cert-manager.io

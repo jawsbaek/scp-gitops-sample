@@ -1,0 +1,15 @@
+# ArgoCD 초기 GitLab 저장소 등록
+# 실제 token은 scripts/install-argocd.sh에서 Secret으로 생성
+apiVersion: v1
+kind: Secret
+metadata:
+  name: argocd-repo-gitlab
+  namespace: argocd
+  labels:
+    argocd.argoproj.io/secret-type: repository
+    managed-by: scp-gitops
+type: Opaque
+stringData:
+  type: git
+  url: https://git.example.com/platform/scp-gitops-gemini.git
+  # username/password는 install-argocd.sh에서 환경변수로 주입
