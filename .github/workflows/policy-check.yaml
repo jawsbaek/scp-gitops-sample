@@ -144,7 +144,7 @@ jobs:
         continue-on-error: true
 
       - name: OPA 테스트 결과 PR 코멘트
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         if: always()
         with:
           script: |
@@ -223,7 +223,7 @@ jobs:
         continue-on-error: true
 
       - name: Kyverno 검증 결과 PR 코멘트
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         if: always()
         with:
           script: |
@@ -322,7 +322,7 @@ jobs:
         continue-on-error: true
 
       - name: Conftest 결과 PR 코멘트
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         if: always()
         with:
           script: |
@@ -379,7 +379,7 @@ jobs:
     if: always()
     steps:
       - name: 정책 검사 요약 PR 코멘트
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const opa = '${{ needs.opa-test.result }}';

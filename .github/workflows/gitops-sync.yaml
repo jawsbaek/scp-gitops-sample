@@ -301,7 +301,7 @@ jobs:
 
       - name: 드리프트 감지 시 이슈 생성
         if: steps.drift.outputs.has_drift == 'true'
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const env = '${{ matrix.environment }}';

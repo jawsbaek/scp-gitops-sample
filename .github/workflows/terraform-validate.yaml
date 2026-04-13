@@ -80,7 +80,7 @@ jobs:
 
       - name: 포맷 오류 시 PR 코멘트
         if: steps.fmt.outcome == 'failure'
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const message = `## ❌ OpenTofu 포맷 오류
@@ -189,7 +189,7 @@ jobs:
           sarif_file: reports/results.sarif
 
       - name: 보안 스캔 결과 요약 PR 코멘트
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         if: always()
         with:
           script: |
@@ -253,7 +253,7 @@ jobs:
         continue-on-error: true
 
       - name: OpenTofu 검증 결과 PR 코멘트
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         if: always()
         with:
           script: |
