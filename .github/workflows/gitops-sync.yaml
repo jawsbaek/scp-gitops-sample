@@ -52,7 +52,7 @@ jobs:
       gitops: ${{ steps.filter.outputs.gitops }}
     steps:
       - name: 코드 체크아웃
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: 변경 파일 필터
         uses: dorny/paths-filter@v3
@@ -153,7 +153,7 @@ jobs:
       name: ${{ matrix.environment }}
     steps:
       - name: 코드 체크아웃
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Argo CD CLI 설치
         run: |
@@ -251,7 +251,7 @@ jobs:
         environment: [dev, staging, prod]
     steps:
       - name: 코드 체크아웃
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Argo CD CLI 설치
         run: |
@@ -405,7 +405,7 @@ jobs:
     if: always() && github.event_name != 'schedule'
     steps:
       - name: 코드 체크아웃
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Slack 성공 알림
         if: needs.argocd-sync.result == 'success' && secrets.SLACK_WEBHOOK_URL != ''

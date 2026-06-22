@@ -40,7 +40,7 @@ jobs:
       gitops: ${{ steps.filter.outputs.gitops }}
     steps:
       - name: 코드 체크아웃
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: 경로별 변경 감지
         uses: dorny/paths-filter@v3
@@ -96,7 +96,7 @@ jobs:
     if: needs.detect-changes.outputs.infra == 'true' || needs.detect-changes.outputs.policy == 'true'
     steps:
       - name: 코드 체크아웃
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: OPA 설치
         run: |
@@ -195,7 +195,7 @@ jobs:
     if: needs.detect-changes.outputs.gitops == 'true' || needs.detect-changes.outputs.policy == 'true'
     steps:
       - name: 코드 체크아웃
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Kyverno CLI 설치
         run: |
@@ -274,7 +274,7 @@ jobs:
     if: needs.detect-changes.outputs.infra == 'true' || needs.detect-changes.outputs.policy == 'true'
     steps:
       - name: 코드 체크아웃
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: OpenTofu 설치 및 SCP 자격 증명 설정
         uses: ./.github/actions/setup-tofu
