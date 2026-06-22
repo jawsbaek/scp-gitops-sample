@@ -34,7 +34,7 @@ jobs:
       modules_changed: ${{ steps.filter.outputs.modules }}
     steps:
       - name: 코드 체크아웃
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: 변경 파일 경로 필터링
         uses: dorny/paths-filter@v3
@@ -66,7 +66,7 @@ jobs:
     if: needs.detect-changes.outputs.infra_changed == 'true'
     steps:
       - name: 코드 체크아웃
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: OpenTofu 설치
         uses: ./.github/actions/setup-tofu
@@ -118,7 +118,7 @@ jobs:
     if: needs.detect-changes.outputs.infra_changed == 'true'
     steps:
       - name: 코드 체크아웃
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: TFLint 설치
         uses: terraform-linters/setup-tflint@v6
@@ -158,7 +158,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: 코드 체크아웃
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Checkov 보안 스캔
         id: checkov
@@ -226,7 +226,7 @@ jobs:
     if: needs.detect-changes.outputs.infra_changed == 'true'
     steps:
       - name: 코드 체크아웃
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: OpenTofu 설치 및 SCP 자격 증명 설정
         uses: ./.github/actions/setup-tofu
